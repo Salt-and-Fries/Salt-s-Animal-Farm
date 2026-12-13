@@ -1,5 +1,8 @@
 package org.betterLostItems.salts_animal_farm.entity.ai;
 
+import org.betterLostItems.salts_animal_farm.entity.FarmAnimalThreatCache;
+import org.betterLostItems.salts_animal_farm.entity.FarmWorkScheduler;
+
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.util.LandRandomPos;
 import net.minecraft.world.entity.animal.Animal;
@@ -22,7 +25,8 @@ public class FarmAnimalFleeHostilesGoal extends Goal {
     private final List<LivingEntity> nearbyHostiles = new ArrayList<>(12);
     private LivingEntity hostile;
     private Vec3 fleePos;
-    private int nextScanTick;
+    private FarmWorkScheduler.Navigation movement;
+    private long nextScanTick;
 
     public FarmAnimalFleeHostilesGoal(Animal animal) {
         this.animal = animal;
@@ -33,7 +37,7 @@ public class FarmAnimalFleeHostilesGoal extends Goal {
 
     @Override
     public boolean canUse() {
-        if (!SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal) || animal.tickCount < nextScanTick) {
+        if (!SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal) || animal.level().getGameTime() < nextScanTick) {
             return false;
         }
 
@@ -56,51 +60,29 @@ public class FarmAnimalFleeHostilesGoal extends Goal {
 
     @Override
     public boolean canContinueToUse() {
-        return SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal) && hostile != null && hostile.isAlive() && !animal.getNavigation().isDone();
+        return SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal) && hostile != null && hostile.isAlive() && (movement != null && movement.pending() || !animal.getNavigation().isDone());
     }
 
     @Override
     public void start() {
-        animal.getNavigation().moveTo(fleePos.x, fleePos.y, fleePos.z, Salts_animal_farm.CONFIG.hostileFleeSpeed());
+        movement = FarmWorkScheduler.requestMove(animal, fleePos, Salts_animal_farm.CONFIG.hostileFleeSpeed(), true);
     }
 
     @Override
     public void stop() {
+        if (movement != null) movement.cancel();
+        movement = null;
         hostile = null;
         fleePos = null;
     }
 
     private LivingEntity findNearestHostile() {
-        int radius = Salts_animal_farm.CONFIG.effectiveValues(animal.level()).hostileScareRadius();
-        AABB area = animal.getBoundingBox().inflate(radius);
-        nearbyHostiles.clear();
-        animal.level().getEntities(
-                EntityTypeTest.forClass(LivingEntity.class),
-                area,
-                entity -> entity != animal && entity.isAlive() && SaltsAnimalFarmConfigLists.isScaryMob(entity) && animal.getSensing().hasLineOfSight(entity),
-                nearbyHostiles,
-                12
-        );
-
-        LivingEntity nearest = null;
-        double nearestDistance = Double.MAX_VALUE;
-
-        for (LivingEntity candidate : nearbyHostiles) {
-            double distance = candidate.distanceToSqr(animal);
-
-            if (distance < nearestDistance) {
-                nearest = candidate;
-                nearestDistance = distance;
-            }
-        }
-
-        nearbyHostiles.clear();
-        return nearest;
+        return FarmAnimalThreatCache.nearestVisible(animal);
     }
 
     private void scheduleNextScan() {
         SaltsAnimalFarmConfig config = Salts_animal_farm.CONFIG;
         int randomOffset = config.hostileScanRandomOffsetTicks() <= 0 ? 0 : animal.getRandom().nextInt(config.hostileScanRandomOffsetTicks() + 1);
-        nextScanTick = animal.tickCount + config.hostileScanIntervalTicks() + randomOffset;
+        nextScanTick = animal.level().getGameTime() + config.hostileScanIntervalTicks() + randomOffset;
     }
 }

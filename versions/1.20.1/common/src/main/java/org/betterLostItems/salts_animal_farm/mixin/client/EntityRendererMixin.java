@@ -31,7 +31,7 @@ public abstract class EntityRendererMixin<T extends Entity> {
             return;
         }
 
-        List<Component> lines = AnimalFarmClientDebug.getEntityDebugLines(entity.getId());
+        List<Component> lines = AnimalFarmClientDebug.getEntityDebugLines(entity.getId(), net.minecraft.client.Minecraft.getInstance().player == null ? 0.0D : entity.distanceToSqr(net.minecraft.client.Minecraft.getInstance().player));
 
         for (int i = 0; i < lines.size(); i++) {
             poseStack.pushPose();

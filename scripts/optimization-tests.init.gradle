@@ -1,0 +1,22 @@
+// Run the same regression source against each pinned version's real Minecraft classes.
+gradle.projectsEvaluated {
+    rootProject.allprojects.findAll { it.name == 'common' }.each { target ->
+        def main = target.sourceSets.main
+        def output = target.layout.buildDirectory.dir('optimization-tests/classes')
+        def compile = target.tasks.register('compileOptimizationRegression', JavaCompile) {
+            dependsOn(target.tasks.named('compileJava'))
+            source(rootProject.file('scripts/tests/OptimizationRegression.java'))
+            classpath = main.compileClasspath + main.output
+            destinationDirectory.set(output)
+            javaCompiler.set(target.tasks.named('compileJava', JavaCompile).get().javaCompiler)
+            options.encoding = 'UTF-8'
+        }
+        target.tasks.register('optimizationRegression', JavaExec) {
+            dependsOn(compile)
+            classpath = main.compileClasspath + main.output + target.files(output)
+            mainClass.set('OptimizationRegression')
+            workingDir(rootProject.layout.buildDirectory.dir('optimization-tests').get())
+            doFirst { workingDir.mkdirs() }
+        }
+    }
+}

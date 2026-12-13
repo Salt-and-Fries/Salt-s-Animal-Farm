@@ -43,7 +43,7 @@ public abstract class EntityRendererMixin<T extends Entity, S extends EntityRend
             return;
         }
 
-        List<Component> lines = AnimalFarmClientDebug.getEntityDebugLines(entity.getId());
+        List<Component> lines = AnimalFarmClientDebug.getEntityDebugLines(entity.getId(), state.distanceToCameraSq);
 
         if (lines.isEmpty()) {
             AnimalFarmClientDebug.clearDebugLines(state);

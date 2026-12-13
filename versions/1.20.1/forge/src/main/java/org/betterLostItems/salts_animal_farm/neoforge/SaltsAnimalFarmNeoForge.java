@@ -40,6 +40,7 @@ public final class SaltsAnimalFarmNeoForge {
     private static void registerEvents() {
         MinecraftForge.EVENT_BUS.addListener(SaltsAnimalFarmNeoForge::onRegisterCommands);
         MinecraftForge.EVENT_BUS.addListener(SaltsAnimalFarmNeoForge::onServerTick);
+        MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.server.ServerStoppedEvent event) -> org.betterLostItems.salts_animal_farm.entity.FarmWorkScheduler.onServerStopped(event.getServer()));
         MinecraftForge.EVENT_BUS.addListener(SaltsAnimalFarmNeoForge::onPlayerLoggedOut);
         MinecraftForge.EVENT_BUS.addListener(SaltsAnimalFarmNeoForge::onEntityInteract);
         MinecraftForge.EVENT_BUS.addListener(SaltsAnimalFarmNeoForge::onLivingDamage);
@@ -55,6 +56,7 @@ public final class SaltsAnimalFarmNeoForge {
             return;
         }
 
+        org.betterLostItems.salts_animal_farm.entity.FarmWorkScheduler.onEndServerTick(event.getServer());
         FarmAnimalStateSender.onEndServerTick(event.getServer());
         AnimalFarmDebugDataSender.onEndServerTick(event.getServer());
     }

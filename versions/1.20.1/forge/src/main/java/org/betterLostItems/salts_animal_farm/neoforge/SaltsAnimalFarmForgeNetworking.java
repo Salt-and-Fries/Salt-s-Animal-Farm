@@ -61,7 +61,7 @@ public final class SaltsAnimalFarmForgeNetworking {
                 .encoder(FarmAnimalStatePayload::encode)
                 .decoder(FarmAnimalStatePayload::decode)
                 .consumerMainThread((payload, context) -> {
-                    AnimalFarmClientDebug.setEntitySickStates(payload.entries());
+                    AnimalFarmClientDebug.setEntitySickStates(payload);
                     context.get().setPacketHandled(true);
                 })
                 .add();

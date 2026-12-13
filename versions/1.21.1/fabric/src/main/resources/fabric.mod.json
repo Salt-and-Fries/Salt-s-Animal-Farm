@@ -10,6 +10,9 @@
   "icon": "icon.png",
   "environment": "*",
   "entrypoints": {
+    "modmenu": [
+      "org.betterLostItems.salts_animal_farm.fabric.SaltsAnimalFarmModMenu"
+    ],
     "fabric-datagen": [
       "org.betterLostItems.salts_animal_farm.fabric.SaltsAnimalFarmDataGenerator"
     ],

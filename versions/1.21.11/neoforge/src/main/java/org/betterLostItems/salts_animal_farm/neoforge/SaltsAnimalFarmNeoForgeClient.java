@@ -30,6 +30,6 @@ public final class SaltsAnimalFarmNeoForgeClient {
         event.register(FarmDebugDataPayload.TYPE, (payload, context) ->
                 context.enqueueWork(() -> AnimalFarmClientDebug.setEntityDebugData(payload.entries())));
         event.register(FarmAnimalStatePayload.TYPE, (payload, context) ->
-                context.enqueueWork(() -> AnimalFarmClientDebug.setEntitySickStates(payload.entries())));
+                context.enqueueWork(() -> AnimalFarmClientDebug.setEntitySickStates(payload)));
     }
 }

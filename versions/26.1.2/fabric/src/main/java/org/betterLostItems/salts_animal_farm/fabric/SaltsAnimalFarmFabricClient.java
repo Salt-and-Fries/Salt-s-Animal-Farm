@@ -19,6 +19,6 @@ public final class SaltsAnimalFarmFabricClient implements ClientModInitializer {
         ClientPlayNetworking.registerGlobalReceiver(FarmDebugDataPayload.TYPE, (payload, context) ->
                 context.client().execute(() -> AnimalFarmClientDebug.setEntityDebugData(payload.entries())));
         ClientPlayNetworking.registerGlobalReceiver(FarmAnimalStatePayload.TYPE, (payload, context) ->
-                context.client().execute(() -> AnimalFarmClientDebug.setEntitySickStates(payload.entries())));
+                context.client().execute(() -> AnimalFarmClientDebug.setEntitySickStates(payload)));
     }
 }

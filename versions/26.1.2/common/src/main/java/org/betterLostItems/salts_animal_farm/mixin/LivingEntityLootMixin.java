@@ -69,7 +69,8 @@ public abstract class LivingEntityLootMixin {
         RandomSource random = createLootRandom(level, entity.getLootTableSeed());
 
         for (int i = 0; i < weight; i++) {
-            lootTable.getRandomItems(params, random).forEach(itemStackConsumer);
+            lootTable.getRandomItems(new net.minecraft.world.level.storage.loot.LootContext.Builder(params)
+                    .withOptionalRandomSource(random).create(java.util.Optional.empty()), itemStackConsumer);
         }
     }
 

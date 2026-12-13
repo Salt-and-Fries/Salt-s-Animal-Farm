@@ -9,15 +9,17 @@ import org.betterLostItems.salts_animal_farm.Salts_animal_farm;
 import java.util.ArrayList;
 import java.util.List;
 
-public record FarmAnimalStatePayload(List<Entry> entries) implements CustomPacketPayload {
+public record FarmAnimalStatePayload(boolean reset, List<Entry> entries) implements CustomPacketPayload {
+    public FarmAnimalStatePayload(List<Entry> entries) { this(true, entries); }
     private static final int MAX_ENTRIES = 256;
-    public static final Type<FarmAnimalStatePayload> TYPE = new Type<>(Salts_animal_farm.id("farm_animal_state"));
+    public static final Type<FarmAnimalStatePayload> TYPE = new Type<>(Salts_animal_farm.id("farm_animal_state_v2"));
     public static final StreamCodec<RegistryFriendlyByteBuf, FarmAnimalStatePayload> CODEC = StreamCodec.of(
             FarmAnimalStatePayload::encode,
             FarmAnimalStatePayload::decode
     );
 
     private static void encode(RegistryFriendlyByteBuf buffer, FarmAnimalStatePayload payload) {
+        buffer.writeBoolean(payload.reset());
         ByteBufCodecs.VAR_INT.encode(buffer, Math.min(payload.entries.size(), MAX_ENTRIES));
 
         for (int i = 0; i < payload.entries.size() && i < MAX_ENTRIES; i++) {
@@ -28,14 +30,16 @@ public record FarmAnimalStatePayload(List<Entry> entries) implements CustomPacke
     }
 
     private static FarmAnimalStatePayload decode(RegistryFriendlyByteBuf buffer) {
-        int entryCount = Math.min(ByteBufCodecs.VAR_INT.decode(buffer), MAX_ENTRIES);
+        boolean reset = buffer.readBoolean();
+        int entryCount = ByteBufCodecs.VAR_INT.decode(buffer);
+        if (entryCount < 0 || entryCount > MAX_ENTRIES) throw new IllegalArgumentException("Invalid farm state size");
         List<Entry> entries = new ArrayList<>(entryCount);
 
         for (int i = 0; i < entryCount; i++) {
             entries.add(new Entry(ByteBufCodecs.VAR_INT.decode(buffer), buffer.readBoolean()));
         }
 
-        return new FarmAnimalStatePayload(entries);
+        return new FarmAnimalStatePayload(reset, entries);
     }
 
     @Override

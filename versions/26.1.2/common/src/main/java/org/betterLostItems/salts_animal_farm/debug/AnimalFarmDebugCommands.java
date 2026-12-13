@@ -1,5 +1,8 @@
 package org.betterLostItems.salts_animal_farm.debug;
 
+import org.betterLostItems.salts_animal_farm.entity.FarmEntityQueries;
+import org.betterLostItems.salts_animal_farm.entity.FarmWorkScheduler;
+
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.BoolArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
@@ -33,17 +36,50 @@ public final class AnimalFarmDebugCommands {
     private static final double NEARBY_RADIUS = 32.0D;
     private static final double LOOK_DISTANCE = 8.0D;
 
+    private static final java.util.Map<ServerPlayer, Integer> LAST_COMMAND = new java.util.WeakHashMap<>();
+
     private AnimalFarmDebugCommands() {
     }
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("animalfarm")
+                .then(Commands.literal("performance").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
+                        .executes(context -> {
+                            context.getSource().sendSuccess(() -> Component.literal(FarmWorkScheduler.statistics(context.getSource().getServer())), false);
+                            return 1;
+                        }))
+                .then(Commands.literal("inspect").executes(context -> {
+                    ServerPlayer player = context.getSource().getPlayerOrException();
+                    Animal animal = lookedAtFarmAnimal(player);
+                    if (animal == null) {
+                        context.getSource().sendFailure(Component.literal("Look at a configured farm animal within 8 blocks."));
+                        return 0;
+                    }
+                    org.betterLostItems.salts_animal_farm.entity.FarmAnimalInspection.show(player, animal);
+                    return 1;
+                }))
+                .then(Commands.literal("reload").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
+                        .executes(context -> {
+                            try {
+                                org.betterLostItems.salts_animal_farm.Salts_animal_farm.CONFIG =
+                                        org.betterLostItems.salts_animal_farm.config.ConfigPersistence.reload();
+                                context.getSource().sendSuccess(() -> Component.literal("Reloaded Salt's Animal Farm config. Detailed logging: "
+                                        + org.betterLostItems.salts_animal_farm.Salts_animal_farm.CONFIG.enableDetailedDebugInformation()), false);
+                                return 1;
+                            } catch (java.io.IOException | RuntimeException exception) {
+                                context.getSource().sendFailure(Component.literal("Could not reload Salt's Animal Farm config; current settings kept. Check the JSON file and server log."));
+                                org.betterLostItems.salts_animal_farm.Salts_animal_farm.LOGGER.warn("Failed to reload Salt's Animal Farm config", exception);
+                                return 0;
+                            }
+                        }))
                 .then(Commands.literal("config")
                         .executes(AnimalFarmDebugCommands::openConfigScreen))
                 .then(Commands.literal("render_debug_farm_data")
+                        .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                         .then(Commands.argument("visible", BoolArgumentType.bool())
                                 .executes(context -> setRenderDebugFarmData(context, BoolArgumentType.getBool(context, "visible")))))
                 .then(Commands.literal("task")
+                        .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                         .executes(context -> forceTask(context, "", -1))
                         .then(Commands.argument("task_name", StringArgumentType.string())
                                 .suggests((context, builder) -> SharedSuggestionProvider.suggest(AnimalComfortGoal.ComfortTask.taskNames(), builder))
@@ -86,14 +122,21 @@ public final class AnimalFarmDebugCommands {
     }
 
     private static int forceTask(CommandContext<CommandSourceStack> context, String taskName, int limit) throws CommandSyntaxException {
-        ServerPlayer player = context.getSource().getPlayerOrException();
+        ServerPlayer player = context.getSource().getPlayer();
 
         if (!taskName.isBlank() && AnimalComfortGoal.ComfortTask.byName(taskName) == null) {
             context.getSource().sendFailure(Component.literal("Unknown animal task '" + taskName + "'."));
             return 0;
         }
 
-        List<Animal> animals = nearbyFarmAnimals(player);
+        int now = context.getSource().getServer().getTickCount();
+        Integer previous = player == null ? null : LAST_COMMAND.get(player);
+        if (previous != null && now - previous < 20) {
+            context.getSource().sendFailure(Component.literal("Wait one second before forcing more tasks."));
+            return 0;
+        }
+        if (player != null) LAST_COMMAND.put(player, now);
+        List<Animal> animals = nearestFarmAnimals(context.getSource().getLevel(), context.getSource().getPosition(), limit < 0 ? 256 : Math.min(256, limit));
         int changed = 0;
 
         for (Animal animal : animals) {
@@ -135,17 +178,10 @@ public final class AnimalFarmDebugCommands {
         return newWeight;
     }
 
-    private static List<Animal> nearbyFarmAnimals(ServerPlayer player) {
-        ServerLevel level = player.level();
-        AABB area = player.getBoundingBox().inflate(NEARBY_RADIUS);
-        List<Animal> animals = level.getEntities(
-                EntityTypeTest.forClass(Animal.class),
-                area,
-                animal -> animal.isAlive() && SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal)
-        );
-
-        animals.sort(Comparator.comparingDouble(animal -> animal.distanceToSqr(player)));
-        return animals;
+    private static List<Animal> nearestFarmAnimals(ServerLevel level, Vec3 origin, int limit) {
+        return FarmEntityQueries.nearest(level, Animal.class,
+                new AABB(origin, origin).inflate(NEARBY_RADIUS),
+                animal -> animal.isAlive() && SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal), origin, limit);
     }
 
     private static Animal lookedAtFarmAnimal(ServerPlayer player) {

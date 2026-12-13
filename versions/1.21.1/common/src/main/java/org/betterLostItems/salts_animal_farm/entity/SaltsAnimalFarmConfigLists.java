@@ -19,10 +19,8 @@ import java.util.List;
 import java.util.Set;
 
 public final class SaltsAnimalFarmConfigLists {
-    private static SaltsAnimalFarmConfig cachedConfig;
-    private static EntityTypeMatcher farmAnimals;
-    private static EntityTypeMatcher scaryMobs;
-    private static BlockMatcher softBlocks;
+    private static volatile Bundle cached;
+    private record Bundle(SaltsAnimalFarmConfig config, EntityTypeMatcher farm, EntityTypeMatcher scary, BlockMatcher soft) { }
 
     private SaltsAnimalFarmConfigLists() {
     }
@@ -32,8 +30,7 @@ public final class SaltsAnimalFarmConfigLists {
             return false;
         }
 
-        refreshIfNeeded();
-        return farmAnimals.matches(entity);
+        return refreshIfNeeded().farm().matches(entity);
     }
 
     public static boolean isManagedFarmAnimal(Animal animal) {
@@ -53,8 +50,7 @@ public final class SaltsAnimalFarmConfigLists {
             return false;
         }
 
-        refreshIfNeeded();
-        return scaryMobs.matches(entity);
+        return refreshIfNeeded().scary().matches(entity);
     }
 
     public static boolean isSoftBlock(BlockState state) {
@@ -62,25 +58,25 @@ public final class SaltsAnimalFarmConfigLists {
             return false;
         }
 
-        refreshIfNeeded();
-        return softBlocks.matches(state.getBlock());
+        return refreshIfNeeded().soft().matches(state.getBlock());
     }
 
-    private static void refreshIfNeeded() {
+    private static Bundle refreshIfNeeded() {
         SaltsAnimalFarmConfig config = Salts_animal_farm.CONFIG;
-
-        if (config == cachedConfig && farmAnimals != null && scaryMobs != null && softBlocks != null) {
-            return;
-        }
-
-        cachedConfig = config;
-        farmAnimals = new EntityTypeMatcher(config.farmAnimals());
-        scaryMobs = new EntityTypeMatcher(config.scaryMobs());
-        softBlocks = new BlockMatcher(config.softBlocks());
+        Bundle previous = cached;
+        if (previous != null && previous.config() == config) return previous;
+        Bundle next = new Bundle(config,
+                previous != null && previous.config().farmAnimals().equals(config.farmAnimals()) ? previous.farm() : new EntityTypeMatcher(config.farmAnimals()),
+                previous != null && previous.config().scaryMobs().equals(config.scaryMobs()) ? previous.scary() : new EntityTypeMatcher(config.scaryMobs()),
+                previous != null && previous.config().softBlocks().equals(config.softBlocks()) ? previous.soft() : new BlockMatcher(config.softBlocks()));
+        cached = next;
+        return next;
     }
 
     private abstract static class RegistryListMatcher<T> {
         protected final Set<ResourceLocation> ids = new HashSet<>();
+        // The base constructor parses tags before subclass fields are initialized.
+        protected final Set<TagKey<T>> tags = new HashSet<>();
 
         protected RegistryListMatcher(List<String> entries, ResourceKey<? extends net.minecraft.core.Registry<T>> registryKey) {
             for (String rawEntry : entries) {
@@ -88,7 +84,7 @@ public final class SaltsAnimalFarmConfigLists {
 
                 try {
                     if (entry.startsWith("#")) {
-                        addTag(TagKey.create(registryKey, ResourceLocation.parse(entry.substring(1))));
+                        tags.add(TagKey.create(registryKey, ResourceLocation.parse(entry.substring(1))));
                     } else {
                         ids.add(ResourceLocation.parse(entry));
                     }
@@ -97,19 +93,16 @@ public final class SaltsAnimalFarmConfigLists {
                 }
             }
         }
-
-        protected abstract void addTag(TagKey<T> tag);
     }
 
     private static final class EntityTypeMatcher extends RegistryListMatcher<EntityType<?>> {
-        private final Set<TagKey<EntityType<?>>> tags = new HashSet<>();
-
+        private final java.util.concurrent.ConcurrentMap<EntityType<?>, Boolean> direct = new java.util.concurrent.ConcurrentHashMap<>();
         private EntityTypeMatcher(List<String> entries) {
             super(entries, Registries.ENTITY_TYPE);
         }
 
         private boolean matches(Entity entity) {
-            if (ids.contains(EntityType.getKey(entity.getType()))) {
+            if (direct.computeIfAbsent(entity.getType(), type -> ids.contains(EntityType.getKey(type)))) {
                 return true;
             }
 
@@ -121,22 +114,16 @@ public final class SaltsAnimalFarmConfigLists {
 
             return false;
         }
-
-        @Override
-        protected void addTag(TagKey<EntityType<?>> tag) {
-            tags.add(tag);
-        }
     }
 
     private static final class BlockMatcher extends RegistryListMatcher<Block> {
-        private final Set<TagKey<Block>> tags = new HashSet<>();
-
+        private final java.util.concurrent.ConcurrentMap<Block, Boolean> direct = new java.util.concurrent.ConcurrentHashMap<>();
         private BlockMatcher(List<String> entries) {
             super(entries, Registries.BLOCK);
         }
 
         private boolean matches(Block block) {
-            if (ids.contains(BuiltInRegistries.BLOCK.getKey(block))) {
+            if (direct.computeIfAbsent(block, value -> ids.contains(BuiltInRegistries.BLOCK.getKey(value)))) {
                 return true;
             }
 
@@ -147,11 +134,6 @@ public final class SaltsAnimalFarmConfigLists {
             }
 
             return false;
-        }
-
-        @Override
-        protected void addTag(TagKey<Block> tag) {
-            tags.add(tag);
         }
     }
 }

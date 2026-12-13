@@ -32,13 +32,14 @@ public final class FarmAnimalWeightInteractionHandler {
         }
 
         if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer) {
-            showWeightActionBar(serverPlayer, weightedAnimal.salts_animal_farm$getWeight());
+            if (player.isShiftKeyDown()) FarmAnimalInspection.show(serverPlayer, animal);
+            else showWeightActionBar(serverPlayer, weightedAnimal.salts_animal_farm$getWeight());
         }
 
         return InteractionResult.SUCCESS;
     }
 
     private static void showWeightActionBar(ServerPlayer player, int weight) {
-        player.displayClientMessage(Component.literal("Weight: " + weight), true);
+        player.displayClientMessage(Component.literal("Weight: " + weight + " | Sneak + right-click for care details"), true);
     }
 }

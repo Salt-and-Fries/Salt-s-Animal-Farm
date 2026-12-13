@@ -26,16 +26,7 @@ public abstract class WalkNodeEvaluatorMixin {
             Mob mob,
             CallbackInfoReturnable<PathType> cir
     ) {
-        if (!(mob instanceof Animal animal)
-                || !SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal)
-                || !(animal instanceof WeightedFarmAnimal weightedAnimal)
-                || weightedAnimal.salts_animal_farm$isFrantic()
-                || animal.hurtTime > 0
-                || !AnimalWeatherComfort.isRainingInRainBiome(animal)
-                || !AnimalWeatherComfort.isFullyCovered(animal)
-                || FarmAnimalThreatCache.hasVisibleScaryMob(animal)) {
-            return;
-        }
+        if (!(mob instanceof Animal animal) || !AnimalWeatherComfort.shouldAvoidRain(animal)) return;
 
         BlockPos pathPos = new BlockPos(x, y, z);
         if (AnimalWeatherComfort.isRainFallingAt(animal.level(), pathPos)) {

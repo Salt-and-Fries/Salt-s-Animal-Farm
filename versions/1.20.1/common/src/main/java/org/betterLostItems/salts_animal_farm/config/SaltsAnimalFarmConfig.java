@@ -57,7 +57,8 @@ public record SaltsAnimalFarmConfig(
         int franticRepathTicks,
         double franticMoveSpeed,
         @SerializedName("enable_detailed_debug_information")
-        boolean enableDetailedDebugInformation
+        boolean enableDetailedDebugInformation,
+        Integer comfortFeedbackBudgetPerAreaTick
 ) {
     public static final SaltsAnimalFarmConfig DEFAULT = new SaltsAnimalFarmConfig(
             true,
@@ -71,17 +72,23 @@ public record SaltsAnimalFarmConfig(
             ),
             List.of(
                     "#minecraft:skeletons",
-                    "#minecraft:arthropod",
-                    "#minecraft:illager",
                     "minecraft:zombie",
                     "minecraft:zombie_villager",
                     "minecraft:husk",
                     "minecraft:drowned",
+                    "minecraft:zombified_piglin",
+                    "minecraft:zombie_horse",
+                    "minecraft:wither",
+                    "minecraft:phantom",
+                    "#minecraft:raiders",
                     "minecraft:creeper",
                     "minecraft:enderman",
-                    "minecraft:witch",
-                    "minecraft:ravager",
-                    "minecraft:warden"
+                    "minecraft:warden",
+                    "minecraft:creaking",
+                    "minecraft:spider",
+                    "minecraft:cave_spider",
+                    "minecraft:silverfish",
+                    "minecraft:endermite"
             ),
             List.of(
                     "#minecraft:wool",
@@ -127,7 +134,24 @@ public record SaltsAnimalFarmConfig(
             200,
             20,
             1.35,
-            false
+            false,
+            64
+    );
+
+    // Migrate only the unchanged shipped list; custom lists remain user-controlled.
+    private static final List<String> LEGACY_SCARY_MOBS = List.of(
+            "#minecraft:skeletons",
+            "#minecraft:arthropod",
+            "#minecraft:illager",
+            "minecraft:zombie",
+            "minecraft:zombie_villager",
+            "minecraft:husk",
+            "minecraft:drowned",
+            "minecraft:creeper",
+            "minecraft:enderman",
+            "minecraft:witch",
+            "minecraft:ravager",
+            "minecraft:warden"
     );
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -148,6 +172,8 @@ public record SaltsAnimalFarmConfig(
         try (Reader reader = Files.newBufferedReader(path)) {
             SaltsAnimalFarmConfig config = GSON.fromJson(reader, SaltsAnimalFarmConfig.class);
             SaltsAnimalFarmConfig sanitized = config == null ? DEFAULT : config.sanitized();
+            if (config != null && !config.equals(sanitized))
+                Salts_animal_farm.LOGGER.warn("Normalized Salt's Animal Farm config; missing defaults were filled and values outside safety ranges were clamped. See README for limits.");
             writeConfig(path, sanitized);
             return sanitized;
         } catch (IOException | RuntimeException exception) {
@@ -156,12 +182,21 @@ public record SaltsAnimalFarmConfig(
         }
     }
 
+    /** Explicit reload is strict: a malformed file must not replace the live configuration. */
+    public static SaltsAnimalFarmConfig loadForReload() throws IOException {
+        try (Reader reader = Files.newBufferedReader(configPath())) {
+            SaltsAnimalFarmConfig config = GSON.fromJson(reader, SaltsAnimalFarmConfig.class);
+            if (config == null) throw new IOException("Config file is empty");
+            return config.sanitized();
+        }
+    }
+
     private static void writeDefault(Path path) {
         writeConfig(path, DEFAULT);
     }
 
     public static void save(SaltsAnimalFarmConfig config) {
-        writeConfig(configPath(), config.sanitized());
+        writeConfig(configPath(), config);
     }
 
     private static Path configPath() {
@@ -182,15 +217,16 @@ public record SaltsAnimalFarmConfig(
 
     public SaltsAnimalFarmConfig sanitized() {
         Preset sanitizedPreset = Preset.bySerializedName(preset);
-        int sanitizedMinimumWeight = Math.max(minimumWeight, 0);
+        int sanitizedMinimumWeight = Math.min(63, Math.max(minimumWeight, 0));
         int sanitizedMaximumWeight = maximumWeight <= sanitizedMinimumWeight
-                ? Math.max(DEFAULT.maximumWeight, sanitizedMinimumWeight)
-                : maximumWeight;
+                ? Math.max(DEFAULT.maximumWeight, sanitizedMinimumWeight + 1)
+                : Math.min(64, maximumWeight);
 
         return new SaltsAnimalFarmConfig(
                 enableMod == null ? DEFAULT.modEnabled() : enableMod,
                 sanitizedList(farmAnimals, DEFAULT.farmAnimals),
-                sanitizedList(scaryMobs, DEFAULT.scaryMobs),
+                scaryMobs != null && scaryMobs.equals(LEGACY_SCARY_MOBS)
+                        ? DEFAULT.scaryMobs : sanitizedList(scaryMobs, DEFAULT.scaryMobs),
                 sanitizedList(softBlocks, DEFAULT.softBlocks),
                 sanitizedPreset.serializedName(),
                 sanitizedMinimumWeight,
@@ -203,30 +239,31 @@ public record SaltsAnimalFarmConfig(
                 allowNonBredAnimalsToBecomeSick == null ? DEFAULT.allowNonBredAnimalsToBecomeSick : allowNonBredAnimalsToBecomeSick,
                 onlyBredAnimalsUseWeightAndComfort == null ? DEFAULT.onlyBredAnimalsUseWeightAndComfort : onlyBredAnimalsUseWeightAndComfort,
                 enableRainBehavior == null ? DEFAULT.rainBehaviorEnabled() : enableRainBehavior,
-                atLeast(comfortTaskAverageDelayTicks, 200),
-                Math.max(comfortTaskDelayJitterTicks, 0),
-                atLeast(comfortSearchRadius, 2),
-                atLeast(comfortVerticalSearch, 1),
-                atLeast(comfortSearchSamples, 4),
-                atLeastOrDefault(comfortSpaceRetargetIntervalTicks, DEFAULT.comfortSpaceRetargetIntervalTicks, 10),
-                atLeastOrDefault(comfortMaxPathChecksPerSearch, DEFAULT.comfortMaxPathChecksPerSearch, 1),
-                atLeastOrDefault(comfortPathfindingBudgetPerTick, DEFAULT.comfortPathfindingBudgetPerTick, 8),
-                Math.max(comfortOutcomeCopyRadius == null ? DEFAULT.comfortOutcomeCopyRadius : comfortOutcomeCopyRadius, 0),
-                atLeast(comfortLingerTicks, 1),
-                atLeast(comfortTaskReachTimeoutTicks, 20),
-                atLeast(comfortMaxTaskTicks, 20),
+                Math.min(12000000, atLeast(comfortTaskAverageDelayTicks, 200)),
+                Math.min(6000000, Math.max(comfortTaskDelayJitterTicks, 0)),
+                Math.min(32, atLeast(comfortSearchRadius, 2)),
+                Math.min(16, atLeast(comfortVerticalSearch, 1)),
+                Math.min(256, atLeast(comfortSearchSamples, 4)),
+                Math.min(12000, atLeastOrDefault(comfortSpaceRetargetIntervalTicks, DEFAULT.comfortSpaceRetargetIntervalTicks, 10)),
+                Math.min(64, atLeastOrDefault(comfortMaxPathChecksPerSearch, DEFAULT.comfortMaxPathChecksPerSearch, 1)),
+                Math.min(256, atLeastOrDefault(comfortPathfindingBudgetPerTick, DEFAULT.comfortPathfindingBudgetPerTick, 8)),
+                Math.min(64, Math.max(comfortOutcomeCopyRadius == null ? DEFAULT.comfortOutcomeCopyRadius : comfortOutcomeCopyRadius, 0)),
+                Math.min(12000, atLeast(comfortLingerTicks, 1)),
+                Math.min(12000, atLeast(comfortTaskReachTimeoutTicks, 20)),
+                Math.min(24000, atLeast(comfortMaxTaskTicks, 20)),
                 atLeast(comfortMoveSpeed, 0.1),
-                atLeast(hostileScareRadius, 4),
-                atLeast(hostileScanIntervalTicks, 5),
-                Math.max(hostileScanRandomOffsetTicks, 0),
-                atLeast(hostileScareCooldownTicks, 1),
+                Math.min(64, atLeast(hostileScareRadius, 4)),
+                Math.min(12000000, atLeast(hostileScanIntervalTicks, 5)),
+                Math.min(6000000, Math.max(hostileScanRandomOffsetTicks, 0)),
+                Math.min(12000000, atLeast(hostileScareCooldownTicks, 1)),
                 atLeast(hostileFleeSpeed, 0.1),
-                atLeast(killWitnessRadius, 4),
-                atLeast(maxKillWitnesses, 1),
-                atLeast(franticDurationTicks, 20),
-                atLeast(franticRepathTicks, 5),
+                Math.min(64, atLeast(killWitnessRadius, 4)),
+                Math.min(256, atLeast(maxKillWitnesses, 1)),
+                Math.min(12000000, atLeast(franticDurationTicks, 20)),
+                Math.min(12000, atLeast(franticRepathTicks, 5)),
                 atLeast(franticMoveSpeed, 0.1),
-                enableDetailedDebugInformation
+                enableDetailedDebugInformation,
+                comfortFeedbackBudgetPerAreaTick == null ? 64 : Math.min(1024, Math.max(0, comfortFeedbackBudgetPerAreaTick))
         );
     }
 
@@ -239,7 +276,7 @@ public record SaltsAnimalFarmConfig(
     }
 
     public Preset selectedPreset() {
-        return Preset.bySerializedName(preset);
+        return compiled().preset();
     }
 
     public EffectiveValues effectiveValues(LevelAccessor level) {
@@ -248,9 +285,9 @@ public record SaltsAnimalFarmConfig(
     }
 
     public EffectiveValues effectiveValues(Difficulty difficulty) {
-        Preset selected = selectedPreset();
-        Preset effectivePreset = selected == Preset.DYNAMIC ? Preset.forDifficulty(difficulty) : selected;
-        return effectivePreset == Preset.CUSTOM ? customValues() : effectivePreset.difficultyValues();
+        Compiled values = compiled();
+        Preset effectivePreset = values.preset() == Preset.DYNAMIC ? Preset.forDifficulty(difficulty) : values.preset();
+        return effectivePreset == Preset.CUSTOM ? values.custom() : effectivePreset.difficultyValues();
     }
 
     public boolean nonBredAnimalsCanBecomeSick() {
@@ -264,6 +301,18 @@ public record SaltsAnimalFarmConfig(
     public double sanitizedSickMovementSpeedMultiplier() {
         return sickMovementSpeedMultiplier == null ? DEFAULT.sickMovementSpeedMultiplier : atLeast(sickMovementSpeedMultiplier, 0.05D);
     }
+
+    private static volatile Compiled compiledConfig;
+
+    private Compiled compiled() {
+        Compiled cached = compiledConfig;
+        if (cached != null && cached.source() == this) return cached;
+        Compiled result = new Compiled(this, Preset.bySerializedName(preset), customValues());
+        compiledConfig = result;
+        return result;
+    }
+
+    private record Compiled(SaltsAnimalFarmConfig source, Preset preset, EffectiveValues custom) { }
 
     private EffectiveValues customValues() {
         return new EffectiveValues(
@@ -286,7 +335,7 @@ public record SaltsAnimalFarmConfig(
     }
 
     private static double atLeast(double value, double minimum) {
-        return Math.max(value, minimum);
+        return Double.isFinite(value) ? Math.min(16.0D, Math.max(value, minimum)) : minimum;
     }
 
     private static List<String> sanitizedList(List<String> values, List<String> fallback) {
@@ -307,6 +356,7 @@ public record SaltsAnimalFarmConfig(
         HARD("hard", "Hard", new EffectiveValues(0, 8, 2, 1, 16, true, true)),
         CUSTOM("custom", "Custom", null);
 
+        private static final Preset[] CACHED_VALUES = values();
         private final String serializedName;
         private final String displayName;
         private final EffectiveValues values;
@@ -336,7 +386,7 @@ public record SaltsAnimalFarmConfig(
 
         public static Preset bySerializedName(String name) {
             if (name != null) {
-                for (Preset preset : values()) {
+                for (Preset preset : CACHED_VALUES) {
                     if (preset.serializedName.equalsIgnoreCase(name) || preset.displayName.equalsIgnoreCase(name)) {
                         return preset;
                     }

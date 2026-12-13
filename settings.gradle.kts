@@ -23,12 +23,22 @@ pluginManagement {
 
 plugins {
     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
-    id("dev.prism.settings") version "0.5.12"
+    id("dev.prism.settings") version "0.6.4"
 }
 
 rootProject.name = "Salts Animal Farm"
 
 prism {
+    version("26.3") {
+        common()
+        fabric()
+        neoforge()
+    }
+    version("26.2") {
+        common()
+        fabric()
+        neoforge()
+    }
     version("26.1.2") {
         common()
         fabric()

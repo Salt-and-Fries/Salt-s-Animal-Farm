@@ -1,5 +1,7 @@
 package org.betterLostItems.salts_animal_farm.mixin;
 
+import org.betterLostItems.salts_animal_farm.entity.SaltsAnimalFarmConfigLists;
+
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
@@ -20,11 +22,15 @@ public abstract class MobMixin {
     @Final
     protected GoalSelector goalSelector;
 
-    @Inject(method = "<init>", at = @At("RETURN"))
-    private void salts_animal_farm$addFarmAnimalGoals(EntityType<? extends Mob> entityType, Level level, CallbackInfo ci) {
-        Mob mob = (Mob) (Object) this;
+    @org.spongepowered.asm.mixin.Unique
+    private boolean salts_animal_farm$goalsAdded;
 
-        if (level instanceof ServerLevel && mob instanceof Animal animal) {
+    @Inject(method = "customServerAiStep", at = @At("HEAD"))
+    private void salts_animal_farm$addFarmAnimalGoals(CallbackInfo ci) {
+        if (!salts_animal_farm$goalsAdded && (Object) this instanceof Animal animal
+                && animal.level() instanceof ServerLevel
+                && SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal)) {
+            salts_animal_farm$goalsAdded = true;
             FarmAnimalGoals.addGoals(animal, goalSelector);
         }
     }

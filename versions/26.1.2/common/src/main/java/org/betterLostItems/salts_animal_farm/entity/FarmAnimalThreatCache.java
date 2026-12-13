@@ -2,41 +2,40 @@ package org.betterLostItems.salts_animal_farm.entity;
 
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.Animal;
-import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.phys.AABB;
 import org.betterLostItems.salts_animal_farm.Salts_animal_farm;
-
+import org.betterLostItems.salts_animal_farm.config.SaltsAnimalFarmConfig;
+import java.lang.ref.WeakReference;
 import java.util.Map;
 import java.util.WeakHashMap;
 
 public final class FarmAnimalThreatCache {
-    private static final Map<Animal, VisibleThreatCache> VISIBLE_THREAT_CACHE = new WeakHashMap<>();
+    private static final Map<Animal, Snapshot> CACHE = new WeakHashMap<>();
+    private record Snapshot(long tick, int radius, AABB bounds, Object dimension, SaltsAnimalFarmConfig config, WeakReference<LivingEntity> nearest) { }
+    private FarmAnimalThreatCache() { }
 
-    private FarmAnimalThreatCache() {
-    }
+    public static boolean hasVisibleScaryMob(Animal animal) { return nearestVisible(animal) != null; }
 
-    public static boolean hasVisibleScaryMob(Animal animal) {
-        int radius = Salts_animal_farm.CONFIG.effectiveValues(animal.level()).hostileScareRadius();
+    public static LivingEntity nearestVisible(Animal animal) {
+        SaltsAnimalFarmConfig config = Salts_animal_farm.CONFIG;
+        int radius = config.effectiveValues(animal.level()).hostileScareRadius();
         long tick = animal.level().getGameTime();
-        VisibleThreatCache cached = VISIBLE_THREAT_CACHE.get(animal);
-
-        if (cached != null && cached.tick == tick && cached.radius == radius) {
-            return cached.result;
+        Snapshot cached = CACHE.get(animal);
+        if (cached != null && cached.tick() == tick && cached.radius() == radius && cached.dimension().equals(animal.level().dimension()) && cached.config() == config
+                && cached.bounds().equals(animal.getBoundingBox())) {
+            LivingEntity threat = cached.nearest().get();
+            return threat != null && threat.isAlive() ? threat : null;
         }
-
-        AABB area = animal.getBoundingBox().inflate(radius);
-        boolean result = animal.level().hasEntities(
-                EntityTypeTest.forClass(LivingEntity.class),
-                area,
-                entity -> entity != animal
-                        && entity.isAlive()
-                        && SaltsAnimalFarmConfigLists.isScaryMob(entity)
-                        && animal.getSensing().hasLineOfSight(entity)
-        );
-        VISIBLE_THREAT_CACHE.put(animal, new VisibleThreatCache(tick, radius, result));
-        return result;
+        LivingEntity nearest = null;
+        double distance = Double.MAX_VALUE;
+        for (LivingEntity entity : FarmEntityQueries.collect(animal.level(), LivingEntity.class, animal.getBoundingBox().inflate(radius),
+                entity -> entity != animal && entity.isAlive() && SaltsAnimalFarmConfigLists.isScaryMob(entity)
+                        && animal.getSensing().hasLineOfSight(entity), 12)) {
+            double candidate = entity.distanceToSqr(animal);
+            if (candidate < distance) { nearest = entity; distance = candidate; }
+        }
+        CACHE.put(animal, new Snapshot(tick, radius, animal.getBoundingBox(), animal.level().dimension(), config, new WeakReference<>(nearest)));
+        return nearest;
     }
-
-    private record VisibleThreatCache(long tick, int radius, boolean result) {
-    }
+    public static void clear() { CACHE.clear(); }
 }

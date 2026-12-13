@@ -1,5 +1,7 @@
 package org.betterLostItems.salts_animal_farm.debug;
 
+import org.betterLostItems.salts_animal_farm.entity.FarmEntityQueries;
+
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.animal.Animal;
@@ -17,7 +19,8 @@ import java.util.Set;
 import java.util.UUID;
 
 public final class AnimalFarmDebugDataSender {
-    private static final int SEND_INTERVAL_TICKS = 1;
+    private static final int SEND_INTERVAL_TICKS = 5;
+    private static final int MAX_DEBUG_ENTRIES = 64;
     private static final double DEBUG_RADIUS = 48.0D;
     private static final Set<UUID> ENABLED_PLAYERS = new HashSet<>();
     private static int tickCounter;
@@ -26,14 +29,14 @@ public final class AnimalFarmDebugDataSender {
     }
 
     public static void onEndServerTick(MinecraftServer server) {
-        tickCounter++;
+        tickCounter = server.getTickCount();
 
         if (tickCounter % SEND_INTERVAL_TICKS != 0 || ENABLED_PLAYERS.isEmpty()) {
             return;
         }
 
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            if (ENABLED_PLAYERS.contains(player.getUUID())) {
+            if (ENABLED_PLAYERS.contains(player.getUUID()) && SaltsAnimalFarmPlatform.canSendDebug(player)) {
                 SaltsAnimalFarmPlatform.trySend(player, buildPayload(player));
             }
         }
@@ -44,7 +47,7 @@ public final class AnimalFarmDebugDataSender {
     }
 
     public static void setEnabled(ServerPlayer player, boolean enabled) {
-        if (enabled) {
+        if (enabled && SaltsAnimalFarmPlatform.canSendDebug(player)) {
             ENABLED_PLAYERS.add(player.getUUID());
             SaltsAnimalFarmPlatform.trySend(player, buildPayload(player));
         } else {
@@ -55,40 +58,30 @@ public final class AnimalFarmDebugDataSender {
 
     private static FarmDebugDataPayload buildPayload(ServerPlayer player) {
         AABB area = player.getBoundingBox().inflate(DEBUG_RADIUS);
-        List<Animal> animals = player.level().getEntities(
-                EntityTypeTest.forClass(Animal.class),
-                area,
-                animal -> animal.isAlive() && animal instanceof WeightedFarmAnimal && SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal)
-        );
+        List<Animal> animals = FarmEntityQueries.nearest(
+                player.level(), Animal.class, area,
+                animal -> animal.isAlive() && SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal), player.position(), MAX_DEBUG_ENTRIES);
         List<FarmDebugDataPayload.Entry> entries = new ArrayList<>(animals.size());
 
         for (Animal animal : animals) {
             WeightedFarmAnimal weightedAnimal = (WeightedFarmAnimal) animal;
-            entries.add(new FarmDebugDataPayload.Entry(animal.getId(), debugLines(animal, weightedAnimal)));
+            entries.add(new FarmDebugDataPayload.Entry(animal.getId(), cleanDebugValue(animal.getType().toShortString()),
+                    weightedAnimal.salts_animal_farm$getWeight(), animal.getAge(),
+                    cleanDebugValue(weightedAnimal.salts_animal_farm$getCurrentComfortTask()),
+                    cleanDebugValue(weightedAnimal.salts_animal_farm$getLastComfortTask()),
+                    cleanDebugValue(weightedAnimal.salts_animal_farm$getLastComfortTaskResult()),
+                    weightedAnimal.salts_animal_farm$getSuccessfulTaskStreak(), weightedAnimal.salts_animal_farm$getFailedTaskStreak(),
+                    weightedAnimal.salts_animal_farm$getTotalSuccessfulTasks(), weightedAnimal.salts_animal_farm$getTotalFailedTasks(),
+                    weightedAnimal.salts_animal_farm$getFranticTicks(), weightedAnimal.salts_animal_farm$getScareCooldownTicks(),
+                    weightedAnimal.salts_animal_farm$getRainExposureTicks()));
         }
 
         return new FarmDebugDataPayload(entries);
     }
 
-    private static List<String> debugLines(Animal animal, WeightedFarmAnimal weightedAnimal) {
-        String currentTask = cleanDebugValue(weightedAnimal.salts_animal_farm$getCurrentComfortTask());
-        String lastTask = cleanDebugValue(weightedAnimal.salts_animal_farm$getLastComfortTask());
-        String lastResult = cleanDebugValue(weightedAnimal.salts_animal_farm$getLastComfortTaskResult());
-        return List.of(
-                "Farm Debug: " + animal.getType().toShortString(),
-                "Weight: " + weightedAnimal.salts_animal_farm$getWeight() + " | Age: " + animal.getAge(),
-                "Task: " + currentTask + " | Last: " + lastTask + " " + lastResult,
-                "Streak: +" + weightedAnimal.salts_animal_farm$getSuccessfulTaskStreak()
-                        + " / -" + weightedAnimal.salts_animal_farm$getFailedTaskStreak()
-                        + " | Success: " + weightedAnimal.salts_animal_farm$getTotalSuccessfulTasks()
-                        + " | Fail: " + weightedAnimal.salts_animal_farm$getTotalFailedTasks(),
-                "Frantic: " + weightedAnimal.salts_animal_farm$getFranticTicks()
-                        + " | Scare CD: " + weightedAnimal.salts_animal_farm$getScareCooldownTicks(),
-                "Rain Exposure: " + weightedAnimal.salts_animal_farm$getRainExposureTicks()
-        );
-    }
+    public static void clear() { ENABLED_PLAYERS.clear(); tickCounter = 0; }
 
     private static String cleanDebugValue(String value) {
-        return value == null || value.isBlank() ? "Null" : value;
+        return value == null || value.isBlank() ? "Null" : value.substring(0, Math.min(value.length(), 128));
     }
 }

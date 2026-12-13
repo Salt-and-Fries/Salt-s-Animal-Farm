@@ -5,6 +5,12 @@ import net.minecraft.server.level.ServerPlayer;
 public final class SaltsAnimalFarmPlatform {
     private static ClientboundPacketSender clientboundPacketSender = (player, payload) -> false;
 
+    private static java.util.function.BiPredicate<ServerPlayer, Boolean> packetCapability = (player, state) -> true;
+
+    public static void setPacketCapability(java.util.function.BiPredicate<ServerPlayer, Boolean> capability) { packetCapability = capability; }
+    public static boolean canSendState(ServerPlayer player) { return packetCapability.test(player, true); }
+    public static boolean canSendDebug(ServerPlayer player) { return packetCapability.test(player, false); }
+
     private SaltsAnimalFarmPlatform() {
     }
 

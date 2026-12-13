@@ -12,6 +12,7 @@ import org.betterLostItems.salts_animal_farm.Salts_animal_farm;
 import org.betterLostItems.salts_animal_farm.api.WeightedFarmAnimal;
 import org.betterLostItems.salts_animal_farm.config.SaltsAnimalFarmConfig;
 import org.betterLostItems.salts_animal_farm.entity.AnimalWeatherComfort;
+import org.betterLostItems.salts_animal_farm.entity.FarmAnimalStateSender;
 import org.betterLostItems.salts_animal_farm.entity.SaltsAnimalFarmConfigLists;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -81,10 +82,14 @@ public abstract class AnimalMixin implements WeightedFarmAnimal {
     private boolean salts_animal_farm$canBecomeSick;
     @Unique
     private boolean salts_animal_farm$bred;
+    @Unique
+    private boolean salts_animal_farm$hasFarmData;
+    @Unique
+    private boolean salts_animal_farm$hadSickModifier;
 
     @Inject(method = "addAdditionalSaveData", at = @At("TAIL"))
     private void salts_animal_farm$saveWeightData(CompoundTag tag, CallbackInfo ci) {
-        if (!Salts_animal_farm.CONFIG.modEnabled()) {
+        if (!salts_animal_farm$hasFarmData && !SaltsAnimalFarmConfigLists.isManagedFarmAnimal((Animal) (Object) this)) {
             return;
         }
 
@@ -106,11 +111,8 @@ public abstract class AnimalMixin implements WeightedFarmAnimal {
 
     @Inject(method = "readAdditionalSaveData", at = @At("TAIL"))
     private void salts_animal_farm$readWeightData(CompoundTag tag, CallbackInfo ci) {
-        if (!Salts_animal_farm.CONFIG.modEnabled()) {
-            return;
-        }
-
         CompoundTag data = tag.getCompound(SALTS_ANIMAL_FARM_DATA);
+        salts_animal_farm$hasFarmData = tag.contains(SALTS_ANIMAL_FARM_DATA);
         boolean canBecomeSick = data.getBoolean(CAN_BECOME_SICK);
         salts_animal_farm$setBred(data.contains(BRED) ? data.getBoolean(BRED) : canBecomeSick);
         salts_animal_farm$setCanBecomeSick(canBecomeSick);
@@ -136,7 +138,8 @@ public abstract class AnimalMixin implements WeightedFarmAnimal {
             return;
         }
 
-        salts_animal_farm$setWeight(salts_animal_farm$getWeight());
+        salts_animal_farm$hasFarmData = true;
+        salts_animal_farm$weight = salts_animal_farm$clampWeight(salts_animal_farm$weight);
 
         if (salts_animal_farm$franticTicks > 0) {
             salts_animal_farm$setFranticTicks(salts_animal_farm$franticTicks - 1);
@@ -147,9 +150,10 @@ public abstract class AnimalMixin implements WeightedFarmAnimal {
         }
 
         salts_animal_farm$tickRainExposure(animal);
-        salts_animal_farm$updateSickMovementSpeed(animal, salts_animal_farm$isSick());
+        boolean sick = salts_animal_farm$weight <= 0;
+        salts_animal_farm$updateSickMovementSpeed(animal, sick);
 
-        if (salts_animal_farm$isSick()) {
+        if (sick) {
             animal.resetLove();
         }
     }
@@ -179,6 +183,7 @@ public abstract class AnimalMixin implements WeightedFarmAnimal {
         Animal animal = (Animal) (Object) this;
         int clampedWeight = salts_animal_farm$clampWeight(weight);
         salts_animal_farm$weight = clampedWeight;
+        if (SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal)) salts_animal_farm$hasFarmData = true;
         salts_animal_farm$updateSickMovementSpeed(animal, SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal) && clampedWeight <= 0);
     }
 
@@ -372,6 +377,8 @@ public abstract class AnimalMixin implements WeightedFarmAnimal {
 
     @Unique
     private void salts_animal_farm$updateSickMovementSpeed(Animal animal, boolean sick) {
+        FarmAnimalStateSender.track(animal, sick);
+        if (!sick && !salts_animal_farm$hadSickModifier) return;
         AttributeInstance movementSpeed = animal.getAttribute(Attributes.MOVEMENT_SPEED);
 
         if (movementSpeed == null) {
@@ -380,10 +387,14 @@ public abstract class AnimalMixin implements WeightedFarmAnimal {
 
         if (!sick) {
             movementSpeed.removeModifier(SICK_MOVEMENT_SPEED_ID);
+            salts_animal_farm$hadSickModifier = false;
             return;
         }
 
         double multiplier = Salts_animal_farm.CONFIG.sanitizedSickMovementSpeedMultiplier();
+        AttributeModifier existing = movementSpeed.getModifier(SICK_MOVEMENT_SPEED_ID);
+        salts_animal_farm$hadSickModifier = true;
+        if (existing != null && Double.compare(existing.getAmount(), multiplier - 1.0D) == 0) return;
         movementSpeed.removeModifier(SICK_MOVEMENT_SPEED_ID);
         movementSpeed.addTransientModifier(new AttributeModifier(
                 SICK_MOVEMENT_SPEED_ID,

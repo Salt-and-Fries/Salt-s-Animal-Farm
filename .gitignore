@@ -20,3 +20,11 @@ hs_err_pid*
 # Common working directory
 run
 runs/
+
+# Python compatibility tools
+__pycache__/
+
+# Local attachments, release reports, and temporary work
+/.codex-attachments/
+/output/
+/tmp/

@@ -1,0 +1,24 @@
+// Run against each version's pinned Minecraft bytecode, including client mixin owners.
+gradle.projectsEvaluated {
+    rootProject.allprojects.findAll { it.name == 'common' }.each { target ->
+        def main = target.sourceSets.main
+        def libraries = target.configurations.create('reportRegressionLibraries')
+        target.dependencies.add(libraries.name, 'org.ow2.asm:asm-tree:9.9.1')
+        def output = target.layout.buildDirectory.dir('report-tests/classes')
+        def compile = target.tasks.register('compileReportRegression', JavaCompile) {
+            dependsOn(target.tasks.named('classes'))
+            source(rootProject.file('scripts/tests/ReportRegression.java'))
+            classpath = main.compileClasspath + main.output + libraries
+            destinationDirectory.set(output)
+            javaCompiler.set(target.tasks.named('compileJava', JavaCompile).get().javaCompiler)
+            options.encoding = 'UTF-8'
+        }
+        target.tasks.register('reportRegression', JavaExec) {
+            dependsOn(compile)
+            classpath = main.compileClasspath + main.output + target.files(output) + libraries
+            mainClass.set('ReportRegression')
+            workingDir(rootProject.layout.buildDirectory.dir('report-tests').get())
+            doFirst { workingDir.mkdirs() }
+        }
+    }
+}

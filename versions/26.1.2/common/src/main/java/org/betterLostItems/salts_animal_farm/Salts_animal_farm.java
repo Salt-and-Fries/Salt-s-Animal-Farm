@@ -1,5 +1,7 @@
 package org.betterLostItems.salts_animal_farm;
 
+import org.betterLostItems.salts_animal_farm.config.ConfigPersistence;
+
 import net.minecraft.resources.Identifier;
 import org.betterLostItems.salts_animal_farm.config.SaltsAnimalFarmConfig;
 import org.slf4j.Logger;
@@ -29,7 +31,9 @@ public final class Salts_animal_farm {
     }
 
     public static void updateConfig(SaltsAnimalFarmConfig config) {
-        CONFIG = config.sanitized();
-        SaltsAnimalFarmConfig.save(CONFIG);
+        SaltsAnimalFarmConfig sanitized = config.sanitized();
+        if (sanitized.equals(CONFIG)) return;
+        CONFIG = sanitized;
+        ConfigPersistence.schedule(sanitized);
     }
 }

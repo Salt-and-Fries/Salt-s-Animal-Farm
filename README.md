@@ -1,5 +1,7 @@
 # Salt's Animal Farm
 
+Current mod version: **0.3.1**.
+
 Idea created by Reddit user [u/Axoladdy](https://www.reddit.com/user/Axoladdy/).
 
 Salt's Animal Farm is a vanilla-plus farm animal behavior mod. It does not add new
@@ -21,6 +23,12 @@ The mod is built around a simple loop:
 
 The project currently defines builds for:
 
+- Minecraft `26.3`
+  - Fabric
+  - NeoForge
+- Minecraft `26.2`
+  - Fabric
+  - NeoForge
 - Minecraft `26.1.2`
   - Fabric
   - NeoForge
@@ -34,9 +42,50 @@ The project currently defines builds for:
   - Fabric
   - Forge
 
-Fabric builds require Fabric API. The `26.1.2` Fabric target also exposes a Mod
-Menu config screen entry when Mod Menu is present. NeoForge targets expose a mod
-config screen through the NeoForge config screen extension point.
+Fabric builds require Fabric API. Every Fabric target exposes its config screen
+in Mod Menu when a matching Mod Menu version is installed. The screen is bundled
+with this mod; Cloth Config and YACL are not required. Forge and NeoForge expose
+the same screen through their mod lists.
+
+All twelve loader targets live on the same branch under `versions/<minecraft-version>/`.
+Each version has its own `common` gameplay sources and loader-specific sources.
+Gameplay changes must be ported to each version's common sources.
+
+### Building
+
+Use the checked-in Gradle wrapper with JDK 25. Gradle obtains the additional
+Java toolchains needed for older Minecraft versions.
+
+```powershell
+# Build all Minecraft versions and loaders.
+.\gradlew.bat build
+
+# Build one version and loader.
+.\gradlew.bat :26.3:fabric:build
+.\gradlew.bat :26.3:neoforge:build
+.\gradlew.bat :26.2:fabric:build
+.\gradlew.bat :26.2:neoforge:build
+```
+
+Installable jars are written to `versions/<minecraft-version>/<loader>/build/libs/`.
+Choose the jar for your exact Minecraft version and loader, without the
+`-sources` suffix. Fabric builds also need the matching Fabric API installed.
+The Minecraft version requirement in each loader's metadata prevents installing
+a jar on another Minecraft version.
+
+### Dedicated Server Compatibility Checks
+
+With Python 3 installed, run `py scripts/verify-servers.py` to start each target
+in a separate test directory under `build/compatibility-smoke/`. The checks
+exercise mod initialization, server mixins, all six default farm animals,
+saved weight data, entity tag matching, sick animal loot suppression, and
+weighted healthy loot.
+Existing development worlds are not used. Logs and a JSON report are retained
+under that directory. To check one target, use
+`py scripts/verify-servers.py --target 26.3:neoforge`.
+
+These are dedicated server checks. Client rendering, config screen interaction,
+and multiplayer packet handling also need in-game testing before publishing.
 
 ## What The Mod Does Not Add
 
@@ -736,22 +785,28 @@ Configured farm animals can react to scary mobs and player-caused danger.
 
 ## Default Scary Mobs
 
-Default scary mob config:
+Default scary mob config on Minecraft 1.21.1 and newer:
 
-- `#minecraft:skeletons`
-- `#minecraft:arthropod`
-- `#minecraft:illager`
-- `minecraft:zombie`
-- `minecraft:zombie_villager`
-- `minecraft:husk`
-- `minecraft:drowned`
+- `#minecraft:undead`
+- `#minecraft:raiders`
 - `minecraft:creeper`
 - `minecraft:enderman`
-- `minecraft:witch`
-- `minecraft:ravager`
 - `minecraft:warden`
+- `minecraft:creaking`
+- `minecraft:spider`
+- `minecraft:cave_spider`
+- `minecraft:silverfish`
+- `minecraft:endermite`
 
-The `Scary Mobs` list accepts direct entity ids and entity type tags.
+Minecraft 1.20.1 has no `undead` entity tag, so that target uses `#minecraft:skeletons`
+and explicit zombie, zombie villager, husk, drowned, zombified piglin, zombie horse,
+wither, and phantom IDs instead. Bees are excluded from all shipped defaults.
+An ID absent from the installed game, such as creaking without a suitable backport,
+simply matches nothing; use the backport's actual registry ID when needed.
+
+The `Scary Mobs` list accepts direct entity IDs and entity type tags. An unchanged
+old default list migrates to these defaults automatically. Custom lists remain
+unchanged, including intentionally configured arthropods or bees.
 
 ## Hostile Flee Behavior
 
@@ -881,8 +936,11 @@ Disable it with:
 /animalfarm render_debug_farm_data false
 ```
 
-When enabled, the server sends debug data every tick for configured farm animals
-within `48` blocks of that player.
+When enabled, the server samples compact debug data every `5` ticks (4 Hz) for the
+nearest `64` configured farm animals within `48` blocks. Unchanged client entries
+reuse their text components. Beyond `24` blocks, labels show the first two lines;
+closer animals show all six lines. This bounds the annotated herd to 384 labels
+per frame before normal engine culling.
 
 Displayed debug lines:
 
@@ -898,21 +956,20 @@ only while the debug overlay is enabled.
 
 Debug payload limits:
 
-- Maximum debug entries per payload: `128`.
-- Maximum lines per animal: `8`.
+- Server debug selection: nearest `64` animals, with stable entity-id tie breaking.
+- Wire safety limit: `128` compact entries.
+- Numeric fields and short identifiers are sent; the client formats six display lines.
 
 ## Sick State Sync And Rendering
 
-The server sends nearby sick-state data to clients every `10` ticks.
-
-State sync details:
-
-- Radius: `64` blocks around each player.
-- Maximum entries per payload: `256`.
-- Payload contains entity id and whether that animal is sick.
-- On disconnect, the server sends an empty state payload to clear client state.
-
-The client uses this data to tint sick configured farm animals green.
+Every `10` ticks, the server reconciles each supported client's `64`-block interest
+area against a weak, sick-only animal index. Healthy herds require no per-player
+entity query. Only changed sickness, recovery, removal, or entity identity is sent.
+Initial and dimension-change packets reset state; subsequent packets are deltas.
+Changes are split into batches of at most `256`, so larger herds are not truncated.
+Disconnect and client-world changes clear entity-id maps. Sick tint remains green.
+Fabric checks channel support before gathering data. Use 0.3 on both sides for
+state/debug synchronization; Forge/NeoForge use protocol version `2`.
 
 ## Commands
 
@@ -926,9 +983,11 @@ Commands require a player source when they need to open a screen, toggle client
 debug rendering, force nearby animal tasks, or change the weight of the animal
 being looked at.
 
-The command tree is registered by the mod. It does not add an explicit permission
-requirement in code, although server command settings and mod loaders may still
-affect who can run commands.
+Task/weight commands, debug subscriptions, and performance diagnostics require
+operator level 2. The local config-screen command remains available to players.
+Bulk task commands select at most the nearest `256` animals, with a one-second
+per-player cooldown. They also accept a server-console source position, including
+`execute positioned ... run animalfarm task ...`.
 
 ### Open Config Screen
 
@@ -940,6 +999,24 @@ This sends a clientbound request to open the Salt's Animal Farm config screen.
 
 On Fabric, the command can fail if the server cannot send the payload to that
 client, such as when the client does not have the mod installed.
+
+### Inspect Animal Care
+
+Sneak and right-click a configured animal with an empty main hand, or look at one
+within 8 blocks and run `/animalfarm inspect`. Neither requires operator permission.
+The chat report shows weight, current/last task, the recorded result and any failure
+reason, care requirements, and recent fear/rain exposure. It reads existing animal
+state without running another environment or pathfinding search. The last task is
+historical information, rather than a complete survey of the pen's current needs.
+
+### Reload Config From Disk
+
+After editing the running server's `config/salts_animal_farm.json`, operators can
+run `/animalfarm reload`. This immediately applies settings, including turning
+`enable_detailed_debug_information` off. Invalid or missing JSON keeps the current
+settings and reports an error. This command does not reload other mods' configs.
+On a dedicated server, edit the server's file; the client config screen edits only
+the local instance. Alternatively, stop the game/server before editing and restart.
 
 ### Toggle Debug Overlay
 
@@ -959,7 +1036,8 @@ This toggles the farm debug overlay for the executing player.
 Forces nearby configured farm animals within `32` blocks to attempt a random
 comfort task when their comfort goal next checks.
 
-Nearby animals are sorted from closest to farthest.
+The nearest animals are selected with a bounded heap, then ordered by distance
+and entity id. Their searches enter the normal fair work queue.
 
 ### Force A Specific Comfort Task
 
@@ -1035,12 +1113,13 @@ The mod includes an in-game config screen.
 It can be opened through:
 
 - `/animalfarm config`
-- NeoForge's mod config screen integration.
-- Mod Menu on the `26.1.2` Fabric target when Mod Menu is installed.
+- Forge/NeoForge's mod config screen integration.
+- Mod Menu on every Fabric target when the matching Mod Menu version is installed.
 
 The config screen:
 
-- Applies changes immediately.
+- Applies validated changes immediately.
+- Debounces JSON persistence by 400 ms on a dedicated writer and flushes on screen exit/server stop.
 - Saves changes to `config/salts_animal_farm.json`.
 - Shows a status message at the bottom.
 - Has a `Reset All` button.
@@ -1125,9 +1204,9 @@ version back to disk.
 If the file cannot be read or parsed, the mod logs a warning and uses defaults
 for that run.
 
-The config file is loaded during mod initialization. Manual edits made while the
-game or server is running require a restart to take effect unless the same
-runtime changes the config through the in-game config screen.
+The config file is loaded during mod initialization. Manual edits take effect
+after `/animalfarm reload` (operator) or a full game/server restart. In-game
+screen changes apply immediately to the local instance.
 
 ## Full Default Config Values
 
@@ -1145,18 +1224,16 @@ Default values:
     "minecraft:rabbit"
   ],
   "Scary Mobs": [
-    "#minecraft:skeletons",
-    "#minecraft:arthropod",
-    "#minecraft:illager",
-    "minecraft:zombie",
-    "minecraft:zombie_villager",
-    "minecraft:husk",
-    "minecraft:drowned",
+    "#minecraft:undead",
+    "#minecraft:raiders",
     "minecraft:creeper",
     "minecraft:enderman",
-    "minecraft:witch",
-    "minecraft:ravager",
-    "minecraft:warden"
+    "minecraft:warden",
+    "minecraft:creaking",
+    "minecraft:spider",
+    "minecraft:cave_spider",
+    "minecraft:silverfish",
+    "minecraft:endermite"
   ],
   "Soft Blocks": [
     "#minecraft:wool",
@@ -1202,7 +1279,8 @@ Default values:
   "franticDurationTicks": 200,
   "franticRepathTicks": 20,
   "franticMoveSpeed": 1.35,
-  "enable_detailed_debug_information": false
+  "enable_detailed_debug_information": false,
+  "comfortFeedbackBudgetPerAreaTick": 64
 }
 ```
 
@@ -1279,7 +1357,11 @@ Logged details include:
 - Space retargeting.
 - Friend retargeting.
 
-This is intended for testing and tuning. It can be very noisy.
+Diagnostics are built lazily after a shared limit of 64 messages per server tick
+and skip unloaded chunk neighborhoods. Search work also has shared per-tick
+budgets. Goals are installed only for configured animals during server AI, after
+saved state has loaded. For normal care inspection, use sneak + empty-hand
+right-click or `/animalfarm inspect` instead of enabling detailed logs.
 
 ## Networking Payloads
 
@@ -1290,18 +1372,18 @@ The mod registers clientbound custom payloads for:
 - Sending per-animal debug lines.
 - Sending per-animal sick state.
 
-NeoForge protocol version:
+Forge/NeoForge protocol version:
 
 ```text
-1
+2
 ```
 
 Payload ids:
 
 - `salts_animal_farm:open_config_screen`
 - `salts_animal_farm:render_debug_farm_data`
-- `salts_animal_farm:farm_debug_data`
-- `salts_animal_farm:farm_animal_state`
+- `salts_animal_farm:farm_debug_data_v2`
+- `salts_animal_farm:farm_animal_state_v2`
 
 ## Rendering Changes
 
@@ -1315,6 +1397,8 @@ Client rendering changes include:
 ## Mixin And Event Integration Summary
 
 Runtime behavior is added through mixins plus loader-specific event adapters.
+All six gameplay ports include the 0.3 scheduler, bounded search helpers,
+networking changes, config safeguards, and lifecycle cleanup.
 
 Common mixin behavior:
 
@@ -1327,7 +1411,8 @@ Common mixin behavior:
   - Prevents mating if either configured parent is sick.
   - Marks bred children as able to become sick.
 - `MobMixin`
-  - Adds Salt's Animal Farm goals to server-side animals.
+  - Lazily adds goals when a server-side animal first becomes managed.
+  - Runtime config/list changes can make previously unmanaged animals eligible.
 - `LivingEntityLootMixin`
   - Replaces configured farm animal loot with weight-scaled loot rolls.
   - Prevents sick configured farm animals from dropping experience.
@@ -1366,3 +1451,162 @@ Because animals now look for comfort, good farms benefit from:
 
 The mod makes animal pens more than storage boxes. A better designed farm can
 produce healthier, heavier, more valuable animals.
+
+
+## 0.3 Optimization Pass
+
+All twelve version/loader variants remain in the same branch/folder layout.
+Existing farming rules, independent loot rolls, sick breeding restrictions, and
+rain exposure accounting are preserved. Outcome copying remains opt-in and off by
+default. Cosmetic/debug rates and diagnostic permissions changed as described below.
+
+### Work Scheduling and Limits
+
+A separate scheduler belongs to each logical server and resets on its server tick,
+independent of dimension game times. Normal tasks and urgent cover/panic work use
+rotating queues. Each search keeps its task, cursor, sampled positions, and pending
+probe/path across slices. Budget deferral and invalidation are neutral, including
+retarget searches; rain exposure continues to tick independently. Queued work is
+cancelled on danger, removal, relevant movement, or config replacement. Server stop
+releases queues, interests, caches, and pending config writes.
+
+Per server tick:
+
+| Work | Admission limit |
+| --- | ---: |
+| Candidate/scoring operations | 4,096 |
+| Occupancy index inserts/cell probes/AABB comparisons | 8,192 |
+| Normal mod-initiated paths | `comfortPathfindingBudgetPerTick` (default 64) |
+| Reserved emergency paths | max(4, normal path limit / 4) |
+| Paths per individual search slice | `comfortMaxPathChecksPerSearch` (default 12) |
+| Detailed diagnostic records | 64 |
+
+Search slices use at most 64 candidate operations; occupancy-index preparation
+also resumes in batches. A 3 ms elapsed-time guard stops admission between work
+units. This is a soft guard: one vanilla entity query or pathfinder invocation
+can exceed it, and vanilla/other-mod AI is outside these limits. SPACE keeps only
+64 ranked positions at a time and refills in exact score/visitation order, so a
+reachable target below the first batch is retained. Occupancy uses local spatial
+buckets and resumable exact AABB probes. Search-time occupancy is a snapshot;
+selected destinations are checked again against the live world before use.
+
+Validated paths are reused rather than discarded. Coordinate repaths, friend
+updates, frantic movement, and hostile fleeing use the same admission service,
+with separate emergency credits and paced retries. Initial rain-cover admission
+is staggered by entity id. Rain/shelter caches use weak level ownership, packed
+position keys, and footprint-aware per-tick results.
+
+`/animalfarm performance` reports current/peak credits, pending work, and the
+largest observed scheduler slice in microseconds. The reported slice is mod queue
+work, not whole-server MSPT. It does not establish an FPS or speedup percentage.
+
+### Config Migration and Cosmetic Controls
+
+Existing JSON files remain readable. Missing optional values receive defaults;
+out-of-range settings are normalized on load with a log message. Presets retain
+their existing ordinary ranges. Custom safety ceilings are:
+
+| Setting | Supported maximum |
+| --- | ---: |
+| Minimum / maximum weight | 63 / 64 |
+| Search radius / vertical range / random samples | 32 / 16 / 256 |
+| Path checks per slice / normal paths per tick | 64 / 256 |
+| Hostile, witness, or outcome-copy radius | 64 |
+| Witnesses per death | 256 |
+| Movement/sickness multipliers | 16, with finite numeric validation |
+| Comfort average delay / jitter | 12,000,000 / 6,000,000 ticks |
+| Hostile scan interval / offset / cooldown | 12,000,000 / 6,000,000 / 12,000,000 ticks |
+| Linger, reach timeout, retarget interval, frantic repath | 12,000 ticks |
+| Maximum active comfort duration | 24,000 ticks |
+| Frantic duration | 12,000,000 ticks |
+
+`comfortFeedbackBudgetPerAreaTick` defaults to `64`: at most 64 comfort sound/particle
+bursts per 16x16 horizontal area per tick. Set it to `0` for unlimited feedback, or
+choose `1..1024`. Weight, task statistics, fear state, and loot are never skipped by
+this cosmetic limit. This setting is available in JSON and as Feedback Budget Per Area in the config screen.
+
+### Audit Coverage
+
+| Audit finding | 0.3 implementation |
+| --- | --- |
+| F01 | Ordered perimeter cursor; mutable candidate positions; retained targets are immutable. |
+| F02 | Fair resumable search, independent candidate/occupancy/path credits, and soft time admission. |
+| F03 | Spatial occupancy buckets, resumable probes/index building, cached scoring invariants, exact 64-position refill batches. |
+| F04 | Reuse validated paths; admit and pace all mod-created navigation requests. |
+| F05 | Resume cover cursors/deep checks, memoize tested positions, stagger storm admission. |
+| F06 | Reconcile modifiers on state/value changes; repair external removal without repeated replacement. |
+| F07 | Clamp once in the normal AI path; cache parsed presets/custom effective values. |
+| F08 | One per-animal/tick nearest-visible threat snapshot, shared by comfort and fleeing. |
+| F09 | Cached footprint/danger/config-aware rain policy, with node-specific exposure tests. |
+| F10 | Sick-only index, change packets, lifecycle resets, and complete batched interests. |
+| F11 | Early Fabric capability checks; bounded legacy debug construction and abortable existence queries. |
+| F12 | Compact debug fields, 4 Hz sampling, unchanged-entry component reuse. |
+| F13 | Volatile render-state flags/immutable line lists replace weak render maps; nearest-64 label budget and distance detail. |
+| F14 | Legacy settings/filtered rows are cached by settings, query, filters, size, and difficulty. |
+| F15 | Screen-owned catalogs/parsed tag resources/previews, invalidated for resources, tags, language, and worlds. |
+| F16 | Cache unavailable previews and reflection metadata; keep submitted render states frame-owned. |
+| F17 | Immediate immutable config publication, no-op suppression, debounced persistence, exit flush. |
+| F18 | Finite numbers, safe random arithmetic, explicit supported bounds and migration notices. |
+| F19 | Atomic matcher bundles, category reuse, direct object membership caching; tag membership remains live on reload. |
+| F20 | Lazy goal attachment; meaningful/previously saved state is retained without writing full data to unrelated animals. |
+| F21 | Server-clock budgets, weak level caches, explicit stop cleanup. |
+| F22 | Disabled mode allocates no result records; generation-scoped source filtering, copied results cannot propagate. |
+| F23 | Stream independent loot rolls into the existing consumer; legacy ports already use this API. |
+| F24 | Reserved, paced panic/flee paths; unchanged simulation with configurable cosmetic burst limits. |
+| F25 | Lazy/bounded logs, operator diagnostic tools, cooldowns, bounded nearest bulk selection. |
+| F26 | Same pure cursor/ranking helpers and regression suite across six ports; all twelve loaders build/test. |
+
+Version-specific rendering/mixin APIs remain in their version folders. Optional
+ideas from the audit that require changing farming semantics, such as enabling
+outcome copying globally, approximating top-K target selection, or multiplying one
+loot roll, are not used. Rendering state reuse across frames is also avoided;
+reflection metadata and immutable display data are the reusable pieces.
+
+### Reproducible Validation and Packaging
+
+```powershell
+.\gradlew.bat build
+.\gradlew.bat :1.20.1:common:optimizationRegression :1.21.1:common:optimizationRegression :1.21.11:common:optimizationRegression :26.1.2:common:optimizationRegression :26.2:common:optimizationRegression :26.3:common:optimizationRegression --init-script scripts/optimization-tests.init.gradle
+py scripts/verify-servers.py --optimization
+py scripts/verify-servers.py --optimization --target 26.3:fabric --stress-animals 64
+py scripts/package-release.py
+```
+
+The regression suite executes actual common classes on each pinned Minecraft
+classpath: ordered ring equivalence, exact ranked refills with ties, finite/config
+limits, independent credit exhaustion, queue rotation, dense-herd packet batching,
+recovery/reset behavior, compact debug codecs, and unchanged-entry component reuse.
+The isolated server scenarios additionally exercise all default farm animals,
+weighted/sick loot, deferral neutrality, actual success/failure, normal/emergency
+path admission, SPACE occupancy work, rain accounting, and unmanaged/old NBT state.
+Reports and console logs remain under `build/compatibility-smoke/`.
+
+Use the matching jar from `build/Salts-Animal-Farm-0.3.1-all-versions.zip`. Its manifest
+records all twelve jar hashes and metadata versions. Install one variant per game
+instance. Client visual layout, multiplayer tracking latency, and real-world
+JFR/MSPT/FPS profiling still warrant in-game verification; compile/functional checks
+are not a claim of a measured speedup over 0.2.
+
+## 0.3.1 Report Fix Validation
+
+`gradlew.bat --init-script scripts/report-tests.init.gradle reportRegression`
+checks every pinned version's client injection owners, default-list migration,
+and strict config reloads. It reads real Minecraft
+bytecode, so inherited-method injection errors fail without opening a game window.
+Use `py scripts/verify-servers.py --optimization --report-fixes` for isolated
+runtime checks on all twelve loader targets, including debug logging and reloads.
+
+For real Fabric client mixin application and optional Mod Menu factory checks,
+run the following, substituting any supported Minecraft version:
+
+```powershell
+.\gradlew.bat --init-script scripts/client-smoke.init.gradle -PclientSmokeId=local -PincludeModMenu :1.21.1:fabric:runClient
+```
+
+The test-only prelaunch mod exits before opening a window or
+loading a world, and is stored only under `build/client-smoke/`. Omit
+`-PincludeModMenu` to verify optional-dependency behavior. Check the final
+installable jars with `py scripts/verify-report-artifacts.py`.
+
+To check a particular Fabric Loader version, also pass
+`'-PclientSmokeLoaderVersion=0.20.1'` (quote the whole argument in PowerShell).

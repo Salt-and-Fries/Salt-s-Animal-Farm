@@ -1,5 +1,9 @@
 package org.betterLostItems.salts_animal_farm.entity.ai;
 
+import org.betterLostItems.salts_animal_farm.entity.FarmEntityQueries;
+import org.betterLostItems.salts_animal_farm.entity.FarmFeedbackLimiter;
+import org.betterLostItems.salts_animal_farm.entity.FarmWorkScheduler;
+
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.particles.ParticleTypes;
@@ -38,8 +42,7 @@ public class AnimalComfortGoal extends Goal {
     private static final double SPACE_CLEAR_RADIUS = 1.5D;
     private static final double SPACE_MOB_CLEAR_RADIUS = 1.5D;
     private static final int COVER_TARGET_DEEPEN_RADIUS = 2;
-    private static long pathBudgetTick = Long.MIN_VALUE;
-    private static int pathBudgetUsedThisTick;
+
 
     private static final List<ComfortTask> DAY_TASKS = List.of(
             ComfortTask.SHADE,
@@ -75,13 +78,15 @@ public class AnimalComfortGoal extends Goal {
     private ComfortTask activeTask;
     private BlockPos targetPos;
     private Animal targetFriend;
-    private int nextAttemptTick;
-    private int nextRainCoverAttemptTick;
+    private long nextAttemptTick;
+    private long nextRainCoverAttemptTick;
     private int activeTicks;
     private int lingerTicks;
-    private int pathChecksThisSearch;
-    private boolean pathBudgetExhausted;
-    private boolean pathSearchLimitReached;
+    private SearchAttempt search;
+    private Path validatedPath;
+    private long nextRepathTick;
+    private boolean seekingRain;
+    private FarmWorkScheduler.Navigation navigationRequest;
 
     public AnimalComfortGoal(Animal animal) {
         this.animal = animal;
@@ -94,103 +99,70 @@ public class AnimalComfortGoal extends Goal {
     public boolean canUse() {
         String forcedTaskName = weightedAnimal.salts_animal_farm$consumeForcedComfortTask();
         boolean forced = forcedTaskName != null;
-
-        if (forced) {
-            debug("forced task request rawTask='" + forcedTaskName + "'");
-        }
-
-        if (!SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal)) {
-            if (forced) {
-                debug("canUse=false reason=not_managed_farm_animal");
-            }
+        if (!SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal) || weightedAnimal.salts_animal_farm$isFrantic() || animal.hurtTime > 0) {
+            cancelSearch();
+            weightedAnimal.salts_animal_farm$setCurrentComfortTask("");
             return false;
         }
-
-        if (weightedAnimal.salts_animal_farm$isFrantic()) {
-            if (forced) {
-                debug("canUse=false reason=animal_frantic franticTicks=" + weightedAnimal.salts_animal_farm$getFranticTicks());
-            }
-            return false;
-        }
-
-        boolean rainCoverNeeded = !forced && AnimalWeatherComfort.shouldSeekRainCover(animal);
-
-        if (rainCoverNeeded && animal.tickCount < nextRainCoverAttemptTick) {
-            return false;
-        }
-
-        if (!forced && !rainCoverNeeded && animal.tickCount < nextAttemptTick) {
-            return false;
-        }
-
-        if (rainCoverNeeded) {
-            debug("rain cover task attempt is urgent rainExposureTicks=" + weightedAnimal.salts_animal_farm$getRainExposureTicks());
-        } else if (!forced) {
-            debug("random scheduled task attempt is due nextAttemptTick=" + nextAttemptTick);
-            scheduleNextAttempt();
-        }
-
+        if (forced) cancelSearch();
         ComfortTask task;
-        if (rainCoverNeeded) {
-            task = ComfortTask.COVER;
-        } else if (forcedTaskName == null || forcedTaskName.isBlank()) {
-            task = pickTask();
-        } else {
-            task = ComfortTask.byName(forcedTaskName);
-        }
-
-        if (task == null) {
-            debug("canUse=false reason=unknown_task rawTask='" + forcedTaskName + "' -> recording failure");
-            recordTaskFailure();
-            return false;
-        }
-
-        activeTask = task;
-        targetFriend = null;
-        weightedAnimal.salts_animal_farm$setCurrentComfortTask(task.taskName());
-        BlockPos currentPos = animal.blockPosition();
-        debug(() -> "selected task=" + task.taskName() + " forced=" + forced + " currentPos=" + posString(currentPos) + " currentCheck={" + taskCheckDetails(task, currentPos) + "}");
-
-        if (!forced && task != ComfortTask.COVER && copyRecentComfortOutcome(task)) {
-            return false;
-        }
-
-        if (isCompletionSpot(task, currentPos)) {
-            targetPos = currentPos;
-            debug("task already satisfied at current position, starting linger currentPos=" + posString(currentPos));
-            return true;
-        }
-
-        targetPos = findTarget(task);
-
-        if (targetPos == null) {
-            if (pathSearchDeferred()) {
-                debug(() -> "canUse=false reason=path_search_deferred task=" + task.taskName()
-                        + " pathChecksThisSearch=" + pathChecksThisSearch
-                        + " pathBudgetExhausted=" + pathBudgetExhausted
-                        + " pathSearchLimitReached=" + pathSearchLimitReached
-                        + " currentCheck={" + taskCheckDetails(task, currentPos) + "}");
-                scheduleDeferredPathRetry(task);
-                activeTask = null;
+        if (search != null) {
+            if (!search.valid()) {
+                cancelSearch();
                 weightedAnimal.salts_animal_farm$setCurrentComfortTask("");
+                nextAttemptTick = animal.level().getGameTime() + 20;
+                nextRainCoverAttemptTick = animal.level().getGameTime() + 20;
                 return false;
             }
-
-            if (task == ComfortTask.COVER) {
-                debug(() -> "canUse=false reason=no_cover_found task=" + task.taskName() + " rainExposureTicks=" + weightedAnimal.salts_animal_farm$getRainExposureTicks() + " currentCheck={" + taskCheckDetails(task, currentPos) + "}");
-                scheduleNextRainCoverAttempt();
-                activeTask = null;
-                weightedAnimal.salts_animal_farm$setCurrentComfortTask("");
-            } else {
-                debug(() -> "canUse=false reason=no_target_found task=" + task.taskName() + " -> recording failure currentCheck={" + taskCheckDetails(task, currentPos) + "}");
-                recordTaskFailure();
-                activeTask = null;
+            task = search.task;
+            if (!search.done) return false;
+        } else {
+            boolean rainCoverNeeded = !forced && AnimalWeatherComfort.shouldSeekRainCover(animal);
+            if (rainCoverNeeded && !seekingRain) nextRainCoverAttemptTick = animal.level().getGameTime() + Math.floorMod(animal.getId(), 20);
+            seekingRain = rainCoverNeeded;
+            if (!forced && rainCoverNeeded && animal.level().getGameTime() < nextRainCoverAttemptTick) return false;
+            if (!forced && !rainCoverNeeded && animal.level().getGameTime() < nextAttemptTick) return false;
+            if (hasVisibleScaryMob()) {
+                nextAttemptTick = animal.level().getGameTime() + 20;
+                nextRainCoverAttemptTick = animal.level().getGameTime() + 20;
+                return false;
             }
+            task = rainCoverNeeded ? ComfortTask.COVER : forced && !forcedTaskName.isBlank()
+                    ? ComfortTask.byName(forcedTaskName) : pickTask();
+            if (!rainCoverNeeded) scheduleNextAttempt();
+            if (task == null) return false;
+            activeTask = task;
+            targetFriend = null;
+            weightedAnimal.salts_animal_farm$setCurrentComfortTask(task.taskName());
+            if (!forced && task != ComfortTask.COVER && copyRecentComfortOutcome(task)) return false;
+            if (isCompletionSpot(task, animal.blockPosition())) {
+                targetPos = animal.blockPosition().immutable();
+                return true;
+            }
+        }
+        activeTask = task;
+        targetPos = findTarget(task);
+        if (search != null) return false;
+        if (targetPos == null) {
+            if (task == ComfortTask.COVER) scheduleNextRainCoverAttempt();
+            else recordTaskFailure("no reachable target");
+            activeTask = null;
+            weightedAnimal.salts_animal_farm$setCurrentComfortTask("");
             return false;
         }
-
-        debug(() -> "canUse=true task=" + task.taskName() + " target=" + posString(targetPos) + " targetCheck={" + taskCheckDetails(task, targetPos) + "}");
+        if (!isValidStandingSpot(targetPos) || task != ComfortTask.FRIEND && !matchesTask(task, targetPos)) {
+            targetPos = null;
+            validatedPath = null;
+            findTarget(task);
+            return false;
+        }
         return true;
+    }
+
+    private void cancelSearch() {
+        if (search != null) search.cancelled = true;
+        search = null;
+        validatedPath = null;
     }
 
     @Override
@@ -200,7 +172,7 @@ public class AnimalComfortGoal extends Goal {
         }
 
         int maxTaskTicks = taskTimeoutTicks();
-        if (targetPos == null || activeTicks >= maxTaskTicks) {
+        if (targetPos == null || activeTicks >= maxTaskTicks && search == null) {
             if (activeTask != null) {
                 debug(() -> "canContinue=false task=" + activeTask.taskName()
                         + " target=" + posString(targetPos)
@@ -218,7 +190,7 @@ public class AnimalComfortGoal extends Goal {
         boolean dangerInterrupt = hasDangerInterrupt();
 
         if (dangerInterrupt && activeTask != null) {
-            debug("canContinue=false task=" + activeTask.taskName()
+            if (debugEnabled()) debug(() -> "canContinue=false task=" + activeTask.taskName()
                     + " target=" + posString(targetPos)
                     + " targetNull=false"
                     + " dangerInterrupt=" + dangerInterrupt
@@ -241,8 +213,8 @@ public class AnimalComfortGoal extends Goal {
     public void start() {
         activeTicks = 0;
         lingerTicks = 0;
-        animal.getNavigation().moveTo(targetPos.getX() + 0.5D, targetPos.getY(), targetPos.getZ() + 0.5D, Salts_animal_farm.CONFIG.comfortMoveSpeed());
-        debug("start task=" + taskNameOrNull()
+        if (!isCompletionSpot(activeTask, animal.blockPosition())) moveToTarget();
+        if (debugEnabled()) debug(() -> "start task=" + taskNameOrNull()
                 + " target=" + posString(targetPos)
                 + " speed=" + Salts_animal_farm.CONFIG.comfortMoveSpeed()
                 + " navDoneAfterMove=" + animal.getNavigation().isDone());
@@ -250,13 +222,16 @@ public class AnimalComfortGoal extends Goal {
 
     @Override
     public void stop() {
+        cancelSearch();
+        if (navigationRequest != null) navigationRequest.cancel();
+        navigationRequest = null;
         if (targetPos != null && activeTask != null) {
             BlockPos currentPos = animal.blockPosition();
             double targetDistanceSqr = distanceToCenterSqr(targetPos);
             boolean currentCompletion = isCompletionSpot(activeTask, currentPos);
             boolean targetCompletion = canCompleteFromTarget(activeTask) && targetDistanceSqr <= 4.0D && isCompletionSpot(activeTask, targetPos);
             boolean dangerInterrupt = hasDangerInterrupt();
-            boolean timeout = activeTicks >= taskTimeoutTicks();
+            boolean timeout = activeTicks >= taskTimeoutTicks() && search == null;
 
             if (currentCompletion || targetCompletion) {
                 if (lingerTicks > 0) {
@@ -333,10 +308,10 @@ public class AnimalComfortGoal extends Goal {
                         + " targetCompletion=" + targetCompletion
                         + " currentCheck={" + taskCheckDetails(activeTask, currentPos) + "}"
                         + " targetCheck={" + taskCheckDetails(activeTask, targetPos) + "}");
-                recordTaskFailure();
+                recordTaskFailure("timed out");
             }
         } else {
-            debug("stop without failure activeTask=" + taskNameOrNull()
+            if (debugEnabled()) debug(() -> "stop without failure activeTask=" + taskNameOrNull()
                     + " target=" + posString(targetPos)
                     + " activeTicks=" + activeTicks
                     + " lingerTicks=" + lingerTicks);
@@ -357,7 +332,7 @@ public class AnimalComfortGoal extends Goal {
             return;
         }
 
-        activeTicks++;
+        if (search == null || search.done) activeTicks++;
         updateFriendTarget();
         updateSpaceTarget();
         BlockPos currentPos = animal.blockPosition();
@@ -367,7 +342,7 @@ public class AnimalComfortGoal extends Goal {
         boolean navigationDone = animal.getNavigation().isDone();
 
         if (debugEnabled() && (activeTicks <= 5 || activeTicks % 20 == 0 || currentCompletion || targetCompletion || navigationDone)) {
-            debug("tick task=" + taskNameOrNull()
+            if (debugEnabled()) debug(() -> "tick task=" + taskNameOrNull()
                     + " activeTicks=" + activeTicks
                     + " lingerTicks=" + lingerTicks
                     + " currentPos=" + posString(currentPos)
@@ -382,6 +357,7 @@ public class AnimalComfortGoal extends Goal {
 
         if (activeTask != null && (currentCompletion || targetCompletion)) {
             animal.getNavigation().stop();
+            if (navigationRequest != null) navigationRequest.cancel();
             lingerTicks++;
             debug(() -> "completion condition reached during path -> completing immediately task=" + activeTask.taskName()
                     + " currentCompletion=" + currentCompletion
@@ -395,22 +371,23 @@ public class AnimalComfortGoal extends Goal {
             return;
         }
 
-        if (navigationDone) {
+        if (navigationDone && animal.level().getGameTime() >= nextRepathTick) {
             if (activeTask == ComfortTask.COVER) {
                 BlockPos betterTarget = findCoverTarget();
+                if (search != null) return;
                 if (betterTarget != null && !betterTarget.equals(targetPos)) {
                     debug(() -> "cover navigation ended exposed, retargeting deeper cover oldTarget=" + posString(targetPos)
                             + " newTarget=" + posString(betterTarget)
                             + " currentPos=" + posString(currentPos)
                             + " currentCheck={" + taskCheckDetails(activeTask, currentPos) + "}");
                     targetPos = betterTarget;
-                    animal.getNavigation().moveTo(targetPos.getX() + 0.5D, targetPos.getY(), targetPos.getZ() + 0.5D, Salts_animal_farm.CONFIG.comfortMoveSpeed());
+                    moveToTarget();
                     return;
                 }
             }
 
-            debug("navigation done before completion, repathing to target=" + posString(targetPos));
-            animal.getNavigation().moveTo(targetPos.getX() + 0.5D, targetPos.getY(), targetPos.getZ() + 0.5D, Salts_animal_farm.CONFIG.comfortMoveSpeed());
+            if (debugEnabled()) debug(() -> "navigation done before completion, repathing to target=" + posString(targetPos));
+            moveToTarget();
         }
     }
 
@@ -442,403 +419,212 @@ public class AnimalComfortGoal extends Goal {
     }
 
     private BlockPos findTarget(ComfortTask task) {
-        beginPathSearch();
-
-        if (task == ComfortTask.FRIEND) {
-            return findFriendTarget();
-        }
-
-        if (task == ComfortTask.COVER) {
-            return findCoverTarget();
-        }
-
-        if (task == ComfortTask.SPACE) {
-            return findSpaceTarget();
-        }
-
-        SaltsAnimalFarmConfig config = Salts_animal_farm.CONFIG;
-        RandomSource random = animal.getRandom();
-        BlockPos origin = animal.blockPosition();
-        int checked = 0;
-        int validStandingSpots = 0;
-        beginPathSearch();
-
-        debug("findTarget start task=" + task.taskName()
-                + " origin=" + posString(origin)
-                + " searchRadius=" + config.comfortSearchRadius()
-                + " verticalSearch=" + config.comfortVerticalSearch()
-                + " randomSamples=" + config.comfortSearchSamples());
-        deterministicSearch:
-        for (int radius = 1; radius <= config.comfortSearchRadius(); radius++) {
-            for (BlockPos candidate : BlockPos.betweenClosed(
-                    origin.offset(-radius, -config.comfortVerticalSearch(), -radius),
-                    origin.offset(radius, config.comfortVerticalSearch(), radius))) {
-                if (Math.abs(candidate.getX() - origin.getX()) != radius && Math.abs(candidate.getZ() - origin.getZ()) != radius) {
-                    continue;
-                }
-
-                BlockPos immutableCandidate = candidate.immutable();
-                checked++;
-                boolean validStandingSpot = isValidStandingSpot(immutableCandidate);
-                boolean matchesTask = validStandingSpot && matchesTask(task, immutableCandidate);
-
-                if (validStandingSpot) {
-                    validStandingSpots++;
-                }
-
-                debugCandidate("deterministic", task, immutableCandidate, checked, validStandingSpot, matchesTask);
-
-                if (validStandingSpot && matchesTask) {
-                    if (!canTryAnotherPath()) {
-                        break deterministicSearch;
-                    }
-
-                    if (canNavigateTo(immutableCandidate)) {
-                        int loggedChecked = checked;
-                        int loggedValidStandingSpots = validStandingSpots;
-                        debug(() -> "findTarget success phase=deterministic task=" + task.taskName()
-                                + " target=" + posString(immutableCandidate)
-                                + " checked=" + loggedChecked
-                                + " validStandingSpots=" + loggedValidStandingSpots
-                                + " details={" + taskCheckDetails(task, immutableCandidate) + "}");
-                        return immutableCandidate;
-                    }
-
-                    debug("candidate rejected phase=deterministic task=" + task.taskName()
-                            + " pos=" + posString(immutableCandidate)
-                            + " reason=" + pathRejectReason());
-                    if (pathSearchDeferred()) {
-                        break deterministicSearch;
-                    }
-                }
-            }
-        }
-
-        for (int i = 0; !pathSearchDeferred() && i < config.comfortSearchSamples(); i++) {
-            BlockPos candidate = origin.offset(
-                    random.nextInt(config.comfortSearchRadius() * 2 + 1) - config.comfortSearchRadius(),
-                    random.nextInt(config.comfortVerticalSearch() * 2 + 1) - config.comfortVerticalSearch(),
-                    random.nextInt(config.comfortSearchRadius() * 2 + 1) - config.comfortSearchRadius()
-            );
-            checked++;
-            boolean validStandingSpot = isValidStandingSpot(candidate);
-            boolean matchesTask = validStandingSpot && matchesTask(task, candidate);
-
-            if (validStandingSpot) {
-                validStandingSpots++;
-            }
-
-            debugCandidate("random", task, candidate, checked, validStandingSpot, matchesTask);
-
-            if (validStandingSpot && matchesTask) {
-                if (!canTryAnotherPath()) {
-                    break;
-                }
-
-                if (canNavigateTo(candidate)) {
-                    int loggedChecked = checked;
-                    int loggedValidStandingSpots = validStandingSpots;
-                    debug(() -> "findTarget success phase=random task=" + task.taskName()
-                            + " target=" + posString(candidate)
-                            + " checked=" + loggedChecked
-                            + " validStandingSpots=" + loggedValidStandingSpots
-                            + " details={" + taskCheckDetails(task, candidate) + "}");
-                    return candidate;
-                }
-
-                debug("candidate rejected phase=random task=" + task.taskName()
-                        + " pos=" + posString(candidate)
-                        + " reason=" + pathRejectReason());
-                if (pathSearchDeferred()) {
-                    break;
-                }
-            }
-        }
-
-        debug("findTarget failed task=" + task.taskName()
-                + " origin=" + posString(origin)
-                + " checked=" + checked
-                + " validStandingSpots=" + validStandingSpots);
-        return null;
+        return pollSearch(task);
     }
 
-    private BlockPos findCoverTarget() {
-        SaltsAnimalFarmConfig config = Salts_animal_farm.CONFIG;
-        RandomSource random = animal.getRandom();
-        BlockPos origin = animal.blockPosition();
-        CoverCandidate best = null;
-        int checked = 0;
-        int validStandingSpots = 0;
-        beginPathSearch();
+    private BlockPos findCoverTarget() { return pollSearch(ComfortTask.COVER); }
+    private BlockPos findSpaceTarget() { return pollSearch(ComfortTask.SPACE); }
 
-        debug("findCoverTarget start origin=" + posString(origin)
-                + " searchRadius=" + config.comfortSearchRadius()
-                + " verticalSearch=" + config.comfortVerticalSearch()
-                + " randomSamples=" + config.comfortSearchSamples());
+    private BlockPos pollSearch(ComfortTask task) {
+        if (search == null || search.task != task || !search.valid()) {
+            if (search != null) search.cancelled = true;
+            search = new SearchAttempt(task);
+            FarmWorkScheduler.submit(animal, search, task == ComfortTask.COVER);
+        }
+        if (!search.done) return null;
+        BlockPos result = search.result;
+        validatedPath = search.resultPath;
+        search = null;
+        return result;
+    }
 
-        deterministicCoverSearch:
-        for (int radius = 1; radius <= config.comfortSearchRadius(); radius++) {
-            for (BlockPos candidate : BlockPos.betweenClosed(
-                    origin.offset(-radius, -config.comfortVerticalSearch(), -radius),
-                    origin.offset(radius, config.comfortVerticalSearch(), radius))) {
-                if (Math.abs(candidate.getX() - origin.getX()) != radius && Math.abs(candidate.getZ() - origin.getZ()) != radius) {
+    private final class SearchAttempt implements FarmWorkScheduler.Work {
+        private final ComfortTask task;
+        private final net.minecraft.world.level.Level searchLevel = animal.level();
+        private final SaltsAnimalFarmConfig config = Salts_animal_farm.CONFIG;
+        private final BlockPos origin = animal.blockPosition().immutable();
+        private PerimeterCursor cursor = new PerimeterCursor(config.comfortSearchRadius(), config.comfortVerticalSearch());
+        private final List<BlockPos> randomPositions = new ArrayList<>();
+        private final RankedBatch<RankedPosition> ranked = new RankedBatch<>(
+                Comparator.comparingDouble(RankedPosition::score).reversed().thenComparingInt(RankedPosition::order), 64);
+        private final java.util.ArrayDeque<RankedPosition> frontier = new java.util.ArrayDeque<>();
+        private double awayX;
+        private double awayZ;
+        private boolean directionReady;
+        private SpaceProbe spaceProbe;
+        private BlockPos spaceCandidate;
+        private final it.unimi.dsi.fastutil.longs.LongOpenHashSet coverTested = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+        private final BlockPos.MutableBlockPos candidateCursor = new BlockPos.MutableBlockPos();
+        private final java.util.ArrayDeque<BlockPos> coverNeighbors = new java.util.ArrayDeque<>();
+        private SpaceSearchContext context;
+        private BlockPos pending;
+        private BlockPos result;
+        private Path resultPath;
+        private int randomIndex;
+        private int sequence;
+        private int bestCoverScore = Integer.MIN_VALUE;
+        private int coverPaths;
+        private boolean scanDone;
+        private boolean done;
+        private boolean cancelled;
+
+        private SearchAttempt(ComfortTask task) {
+            this.task = task;
+            // Snapshot random samples once so slicing or ranked refills cannot resample an attempt.
+            for (int i = 0; i < config.comfortSearchSamples(); i++) {
+                randomPositions.add(origin.offset(
+                        animal.getRandom().nextInt(config.comfortSearchRadius() * 2 + 1) - config.comfortSearchRadius(),
+                        animal.getRandom().nextInt(config.comfortVerticalSearch() * 2 + 1) - config.comfortVerticalSearch(),
+                        animal.getRandom().nextInt(config.comfortSearchRadius() * 2 + 1) - config.comfortSearchRadius()));
+            }
+        }
+
+        private boolean valid() {
+            return !cancelled && animal.level() == searchLevel && animal.isAlive() && !animal.isRemoved() && config == Salts_animal_farm.CONFIG
+                    && SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal)
+                    && !weightedAnimal.salts_animal_farm$isFrantic() && animal.hurtTime <= 0
+                    && origin.distSqr(animal.blockPosition()) <= 16.0D;
+        }
+
+        @Override
+        public boolean advance(FarmWorkScheduler budget) {
+            if (!valid() || hasDangerInterrupt()) { cancelled = done = true; return true; }
+            if (task == ComfortTask.SPACE) {
+                if (!budget.candidate()) return false;
+                if (context == null) context = SpaceSearchContext.create(animal, config.comfortSearchRadius(), config.comfortVerticalSearch());
+                if (!context.prepare(budget)) return false;
+                if (!directionReady) {
+                    Vec3 crowd = context.crowdCenter();
+                    if (crowd != null) {
+                        double dx = origin.getX() + 0.5D - crowd.x, dz = origin.getZ() + 0.5D - crowd.z;
+                        double length = Math.sqrt(dx * dx + dz * dz);
+                        if (length > 0.01D) { awayX = dx / length; awayZ = dz / length; }
+                    }
+                    directionReady = true;
+                }
+            }
+            int pathsThisSlice = 0;
+            for (int work = 0; work < 64; work++) {
+                if (!budget.candidate()) return false;
+                if (spaceProbe != null) {
+                    int occupied = spaceProbe.advance(budget);
+                    if (occupied == -1) return false;
+                    if (occupied == 0) ranked.offer(new RankedPosition(spaceCandidate, scoreSpace(spaceCandidate), sequence));
+                    spaceProbe = null; spaceCandidate = null;
                     continue;
                 }
-
-                BlockPos immutableCandidate = candidate.immutable();
-                checked++;
-                boolean validStandingSpot = isValidStandingSpot(immutableCandidate);
-                boolean matchesTask = validStandingSpot && matchesTask(ComfortTask.COVER, immutableCandidate);
-
-                if (validStandingSpot) {
-                    validStandingSpots++;
+                if (task == ComfortTask.FRIEND) {
+                    if (pending == null) pending = findFriendTarget();
+                    if (pending == null) return done = true;
+                } else if (task == ComfortTask.SPACE && scanDone) {
+                    if (pending == null) {
+                        RankedPosition candidate = frontier.pollFirst();
+                        if (candidate == null) {
+                            if (!ranked.canRefill()) return done = true;
+                            cursor = new PerimeterCursor(config.comfortSearchRadius(), config.comfortVerticalSearch());
+                            randomIndex = sequence = 0;
+                            scanDone = false;
+                            continue;
+                        }
+                        pending = candidate.pos();
+                    }
+                } else if (task == ComfortTask.COVER && !coverNeighbors.isEmpty()) {
+                    pending = coverNeighbors.peekFirst();
+                    if (coverTested.contains(pending.asLong()) || !isValidStandingSpot(pending) || !matchesTask(task, pending)) {
+                        coverTested.add(pending.asLong());
+                        coverNeighbors.removeFirst(); pending = null; continue;
+                    }
+                } else if (pending == null) {
+                    BlockPos candidate = nextCandidate();
+                    if (candidate == null) {
+                        scanDone = true;
+                        if (task == ComfortTask.SPACE) { frontier.addAll(ranked.finish()); continue; }
+                        return done = true;
+                    }
+                    if (!isValidStandingSpot(candidate)) continue;
+                    if (task == ComfortTask.SPACE) {
+                        if (hasPassableOpenSpaceBlocks(candidate)) {
+                            spaceCandidate = candidate.immutable();
+                            spaceProbe = context.probe(centeredAabb(candidate));
+                        }
+                        continue;
+                    }
+                    if (!matchesTask(task, candidate)) continue;
+                    if (task == ComfortTask.COVER) {
+                        coverNeighbors.add(candidate.immutable());
+                        for (int dx = -COVER_TARGET_DEEPEN_RADIUS; dx <= COVER_TARGET_DEEPEN_RADIUS; dx++) {
+                            for (int dz = -COVER_TARGET_DEEPEN_RADIUS; dz <= COVER_TARGET_DEEPEN_RADIUS; dz++) {
+                                if (dx != 0 || dz != 0) coverNeighbors.add(candidate.offset(dx, 0, dz));
+                            }
+                        }
+                        continue;
+                    }
+                    pending = candidate.immutable();
                 }
-
-                debugCandidate("deterministic", ComfortTask.COVER, immutableCandidate, checked, validStandingSpot, matchesTask);
-                if (matchesTask) {
-                    best = chooseBetterCoverCandidate(best, evaluateCoverCandidate(origin, immutableCandidate, "deterministic"));
-                    if (pathSearchDeferred()) {
-                        break deterministicCoverSearch;
+                if (pathsThisSlice >= config.comfortMaxPathChecksPerSearch() || !budget.path(false)) return false;
+                pathsThisSlice++;
+                Path path = animal.getNavigation().createPath(pending, 0);
+                boolean reachable = task == ComfortTask.COVER ? isPathExact(path, pending) : path != null && path.canReach();
+                if (reachable) {
+                    if (task != ComfortTask.COVER) {
+                        result = pending; resultPath = path; return done = true;
+                    }
+                    int score = coverScore(origin, pending);
+                    if (result == null || score > bestCoverScore) {
+                        result = pending; resultPath = path; bestCoverScore = score;
                     }
                 }
-            }
-        }
-
-        for (int i = 0; !pathSearchDeferred() && i < config.comfortSearchSamples(); i++) {
-            BlockPos candidate = origin.offset(
-                    random.nextInt(config.comfortSearchRadius() * 2 + 1) - config.comfortSearchRadius(),
-                    random.nextInt(config.comfortVerticalSearch() * 2 + 1) - config.comfortVerticalSearch(),
-                    random.nextInt(config.comfortSearchRadius() * 2 + 1) - config.comfortSearchRadius()
-            ).immutable();
-            checked++;
-            boolean validStandingSpot = isValidStandingSpot(candidate);
-            boolean matchesTask = validStandingSpot && matchesTask(ComfortTask.COVER, candidate);
-
-            if (validStandingSpot) {
-                validStandingSpots++;
-            }
-
-            debugCandidate("random", ComfortTask.COVER, candidate, checked, validStandingSpot, matchesTask);
-            if (matchesTask) {
-                best = chooseBetterCoverCandidate(best, evaluateCoverCandidate(origin, candidate, "random"));
-                if (pathSearchDeferred()) {
-                    break;
+                if (task == ComfortTask.COVER) {
+                    coverTested.add(pending.asLong());
+                    coverNeighbors.removeFirst();
+                    if (++coverPaths >= config.comfortMaxPathChecksPerSearch() && result != null) return done = true;
                 }
+                pending = null;
+                if (task == ComfortTask.FRIEND) return done = true;
             }
+            return false;
         }
 
-        if (best != null) {
-            CoverCandidate loggedBest = best;
-            int loggedChecked = checked;
-            int loggedValidStandingSpots = validStandingSpots;
-            debug(() -> "findCoverTarget success target=" + posString(loggedBest.pos())
-                    + " score=" + loggedBest.score()
-                    + " checked=" + loggedChecked
-                    + " validStandingSpots=" + loggedValidStandingSpots
-                    + " details={" + taskCheckDetails(ComfortTask.COVER, loggedBest.pos()) + "}");
-            return loggedBest.pos();
+        private double scoreSpace(BlockPos candidate) {
+            double dx = candidate.getX() - origin.getX(), dy = candidate.getY() - origin.getY(), dz = candidate.getZ() - origin.getZ();
+            double score = -Math.sqrt(dx * dx + dy * dy + dz * dz);
+            Vec3 crowd = context.crowdCenter();
+            if (crowd != null) {
+                double cx = candidate.getX() + 0.5D - crowd.x, cy = candidate.getY() + 0.5D - crowd.y, cz = candidate.getZ() + 0.5D - crowd.z;
+                score += (dx * awayX + dz * awayZ) * 12.0D + Math.sqrt(cx * cx + cy * cy + cz * cz) * 4.0D;
+            }
+            return score;
         }
 
-        debug("findCoverTarget failed origin=" + posString(origin)
-                + " checked=" + checked
-                + " validStandingSpots=" + validStandingSpots);
-        return null;
+        private BlockPos nextCandidate() {
+            if (cursor.hasNext()) {
+                BlockPos candidate = candidateCursor.set(origin.getX() + cursor.x(), origin.getY() + cursor.y(), origin.getZ() + cursor.z());
+                cursor.advance();
+                sequence++;
+                return candidate;
+            }
+            if (randomIndex >= randomPositions.size()) return null;
+            sequence++;
+            return randomPositions.get(randomIndex++);
+        }
     }
 
-    private CoverCandidate evaluateCoverCandidate(BlockPos origin, BlockPos candidate, String phase) {
-        CoverCandidate deepest = findDeepestNearbyCover(origin, candidate);
-        if (deepest == null) {
-            debug("candidate rejected phase=" + phase
-                    + " task=cover pos=" + posString(candidate)
-                    + " reason=no_deeper_reachable_cover");
-            return null;
+    private record RankedPosition(BlockPos pos, double score, int order) { }
+
+    private void moveToTarget() {
+        if (targetPos == null) return;
+        if (navigationRequest != null && navigationRequest.pending()) return;
+        if (validatedPath != null && validatedPath.canReach() && isValidStandingSpot(targetPos)) {
+            animal.getNavigation().moveTo(validatedPath, Salts_animal_farm.CONFIG.comfortMoveSpeed());
+            validatedPath = null;
+            nextRepathTick = animal.level().getGameTime() + 10;
+            return;
         }
-
-        return deepest;
-    }
-
-    private CoverCandidate findDeepestNearbyCover(BlockPos origin, BlockPos seed) {
-        CoverCandidate best = isPathExact(createPathTo(seed), seed) ? new CoverCandidate(seed, coverScore(origin, seed)) : null;
-        if (pathSearchDeferred()) {
-            return best;
-        }
-
-        for (int dx = -COVER_TARGET_DEEPEN_RADIUS; dx <= COVER_TARGET_DEEPEN_RADIUS; dx++) {
-            for (int dz = -COVER_TARGET_DEEPEN_RADIUS; dz <= COVER_TARGET_DEEPEN_RADIUS; dz++) {
-                if (dx == 0 && dz == 0) {
-                    continue;
-                }
-
-                BlockPos candidate = seed.offset(dx, 0, dz);
-                if (!isValidStandingSpot(candidate) || !matchesTask(ComfortTask.COVER, candidate)) {
-                    continue;
-                }
-
-                Path path = createPathTo(candidate);
-                if (!isPathExact(path, candidate)) {
-                    if (pathSearchDeferred()) {
-                        return best;
-                    }
-                    continue;
-                }
-
-                best = chooseBetterCoverCandidate(best, new CoverCandidate(candidate, coverScore(origin, candidate)));
-            }
-        }
-
-        return best;
-    }
-
-    private CoverCandidate chooseBetterCoverCandidate(CoverCandidate current, CoverCandidate candidate) {
-        if (candidate == null) {
-            return current;
-        }
-
-        if (current == null || candidate.score() > current.score()) {
-            return candidate;
-        }
-
-        return current;
-    }
-
-    private BlockPos findSpaceTarget() {
-        SaltsAnimalFarmConfig config = Salts_animal_farm.CONFIG;
-        RandomSource random = animal.getRandom();
-        BlockPos origin = animal.blockPosition();
-        SpaceSearchContext context = SpaceSearchContext.create(animal, config.comfortSearchRadius(), config.comfortVerticalSearch());
-        Vec3 crowdCenter = context.crowdCenter();
-        List<SpaceCandidate> candidates = new ArrayList<>();
-        SpaceCandidate best = null;
-        int checked = 0;
-        int validStandingSpots = 0;
-        beginPathSearch();
-
-        debug("findSpaceTarget start origin=" + posString(origin)
-                + " crowdCenter=" + vecString(crowdCenter)
-                + " searchRadius=" + config.comfortSearchRadius()
-                + " verticalSearch=" + config.comfortVerticalSearch()
-                + " randomSamples=" + config.comfortSearchSamples());
-
-        for (int radius = 1; radius <= config.comfortSearchRadius(); radius++) {
-            for (BlockPos candidate : BlockPos.betweenClosed(
-                    origin.offset(-radius, -config.comfortVerticalSearch(), -radius),
-                    origin.offset(radius, config.comfortVerticalSearch(), radius))) {
-                if (Math.abs(candidate.getX() - origin.getX()) != radius && Math.abs(candidate.getZ() - origin.getZ()) != radius) {
-                    continue;
-                }
-
-                BlockPos immutableCandidate = candidate.immutable();
-                checked++;
-                boolean validStandingSpot = isValidStandingSpot(immutableCandidate);
-                boolean matchesTask = validStandingSpot && hasOpenSpace(immutableCandidate, context);
-
-                if (validStandingSpot) {
-                    validStandingSpots++;
-                }
-
-                debugCandidate("deterministic", ComfortTask.SPACE, immutableCandidate, checked, validStandingSpot, matchesTask);
-
-                if (matchesTask) {
-                    candidates.add(new SpaceCandidate(immutableCandidate, spaceScore(origin, immutableCandidate, crowdCenter), "deterministic"));
-                }
-            }
-        }
-
-        for (int i = 0; i < config.comfortSearchSamples(); i++) {
-            BlockPos candidate = origin.offset(
-                    random.nextInt(config.comfortSearchRadius() * 2 + 1) - config.comfortSearchRadius(),
-                    random.nextInt(config.comfortVerticalSearch() * 2 + 1) - config.comfortVerticalSearch(),
-                    random.nextInt(config.comfortSearchRadius() * 2 + 1) - config.comfortSearchRadius()
-            ).immutable();
-            checked++;
-            boolean validStandingSpot = isValidStandingSpot(candidate);
-            boolean matchesTask = validStandingSpot && hasOpenSpace(candidate, context);
-
-            if (validStandingSpot) {
-                validStandingSpots++;
-            }
-
-            debugCandidate("random", ComfortTask.SPACE, candidate, checked, validStandingSpot, matchesTask);
-
-            if (matchesTask) {
-                candidates.add(new SpaceCandidate(candidate, spaceScore(origin, candidate, crowdCenter), "random"));
-            }
-        }
-
-        candidates.sort(Comparator.comparingDouble(SpaceCandidate::score).reversed());
-        for (SpaceCandidate candidate : candidates) {
-            if (!canTryAnotherPath()) {
-                break;
-            }
-
-            SpaceCandidate reachableCandidate = evaluateSpaceCandidate(candidate);
-            best = chooseBetterSpaceCandidate(best, reachableCandidate);
-
-            if (best != null || pathSearchDeferred()) {
-                break;
-            }
-        }
-
-        if (best != null) {
-            SpaceCandidate loggedBest = best;
-            int loggedChecked = checked;
-            int loggedValidStandingSpots = validStandingSpots;
-            debug(() -> "findSpaceTarget success target=" + posString(loggedBest.pos())
-                    + " score=" + String.format(java.util.Locale.ROOT, "%.3f", loggedBest.score())
-                    + " phase=" + loggedBest.phase()
-                    + " checked=" + loggedChecked
-                    + " validStandingSpots=" + loggedValidStandingSpots
-                    + " details={" + taskCheckDetails(ComfortTask.SPACE, loggedBest.pos()) + "}");
-            return loggedBest.pos();
-        }
-
-        debug("findSpaceTarget failed origin=" + posString(origin)
-                + " checked=" + checked
-                + " validStandingSpots=" + validStandingSpots);
-        return null;
-    }
-
-    private SpaceCandidate evaluateSpaceCandidate(SpaceCandidate candidate) {
-        Path path = createPathTo(candidate.pos());
-        if (path == null || !path.canReach()) {
-            debug("candidate rejected phase=" + candidate.phase()
-                    + " task=space pos=" + posString(candidate.pos())
-                    + " reason=" + pathRejectReason());
-            return null;
-        }
-
-        return candidate;
-    }
-
-    private SpaceCandidate chooseBetterSpaceCandidate(SpaceCandidate current, SpaceCandidate candidate) {
-        if (candidate == null) {
-            return current;
-        }
-
-        if (current == null || candidate.score() > current.score()) {
-            return candidate;
-        }
-
-        return current;
-    }
-
-    private double spaceScore(BlockPos origin, BlockPos candidate, Vec3 crowdCenter) {
-        Vec3 originCenter = Vec3.atCenterOf(origin);
-        Vec3 candidateCenter = Vec3.atCenterOf(candidate);
-        double score = -originCenter.distanceTo(candidateCenter);
-
-        if (crowdCenter != null) {
-            Vec3 awayDirection = originCenter.subtract(crowdCenter);
-            if (awayDirection.horizontalDistanceSqr() > 0.0001D) {
-                awayDirection = new Vec3(awayDirection.x, 0.0D, awayDirection.z).normalize();
-                Vec3 moveDirection = candidateCenter.subtract(originCenter);
-                score += new Vec3(moveDirection.x, 0.0D, moveDirection.z).dot(awayDirection) * 12.0D;
-            }
-
-            score += candidateCenter.distanceTo(crowdCenter) * 4.0D;
-        }
-
-        return score;
+        if (animal.level().getGameTime() < nextRepathTick) return;
+        nextRepathTick = animal.level().getGameTime() + 20 + Math.floorMod(animal.getId(), 11);
+        navigationRequest = FarmWorkScheduler.requestMove(
+                animal, new Vec3(targetPos.getX() + 0.5D, targetPos.getY(), targetPos.getZ() + 0.5D),
+                Salts_animal_farm.CONFIG.comfortMoveSpeed(), false);
     }
 
     private int coverScore(BlockPos origin, BlockPos pos) {
@@ -873,7 +659,7 @@ public class AnimalComfortGoal extends Goal {
         );
 
         if (friends.isEmpty()) {
-            debug("findFriendTarget failed no same-type friends radius=" + radius);
+            if (debugEnabled()) debug(() -> "findFriendTarget failed no same-type friends radius=" + radius);
             return null;
         }
 
@@ -921,6 +707,7 @@ public class AnimalComfortGoal extends Goal {
             return;
         }
 
+        if (animal.level().getGameTime() < nextRepathTick) return;
         BlockPos updatedTarget = findStandingSpotNearFriend(targetFriend);
         if (updatedTarget == null || updatedTarget.equals(targetPos)) {
             return;
@@ -937,7 +724,7 @@ public class AnimalComfortGoal extends Goal {
                 + " friendPos=" + posString(targetFriend.blockPosition())
                 + " oldTargetDistanceSqr=" + String.format(java.util.Locale.ROOT, "%.3f", oldTargetDistanceSqr));
         targetPos = updatedTarget;
-        animal.getNavigation().moveTo(targetPos.getX() + 0.5D, targetPos.getY(), targetPos.getZ() + 0.5D, Salts_animal_farm.CONFIG.comfortMoveSpeed());
+        moveToTarget();
     }
 
     private void updateSpaceTarget() {
@@ -949,7 +736,7 @@ public class AnimalComfortGoal extends Goal {
         boolean targetStillStandable = isValidStandingSpot(targetPos);
         boolean intervalElapsed = activeTicks % retargetInterval == 0;
 
-        if (targetStillStandable && !intervalElapsed) {
+        if (search == null && targetStillStandable && !intervalElapsed) {
             return;
         }
 
@@ -975,7 +762,7 @@ public class AnimalComfortGoal extends Goal {
                 + " currentPos=" + posString(animal.blockPosition())
                 + " newTargetCheck={" + taskCheckDetails(ComfortTask.SPACE, updatedTarget) + "}");
         targetPos = updatedTarget;
-        animal.getNavigation().moveTo(targetPos.getX() + 0.5D, targetPos.getY(), targetPos.getZ() + 0.5D, Salts_animal_farm.CONFIG.comfortMoveSpeed());
+        moveToTarget();
     }
 
     private boolean matchesTask(ComfortTask task, BlockPos pos) {
@@ -993,84 +780,14 @@ public class AnimalComfortGoal extends Goal {
 
     private boolean isValidStandingSpot(BlockPos pos) {
         return animal.level().isInWorldBounds(pos)
-                && animal.level().isLoaded(pos)
+                && animal.level().hasChunksAt(pos.offset(-1, -1, -1), pos.offset(1, 2, 1))
                 && isDryStandingSpot(pos)
                 && isPassableForAnimal(pos)
                 && isPassableForAnimal(pos.above())
                 && animal.getNavigation().isStableDestination(pos);
     }
 
-    private boolean canNavigateTo(BlockPos pos) {
-        Path path = createPathTo(pos);
-        return path != null && path.canReach();
-    }
-
-    private Path createPathTo(BlockPos pos) {
-        if (!canTryAnotherPath()) {
-            return null;
-        }
-
-        long tick = animal.level().getGameTime();
-        if (pathBudgetTick != tick) {
-            pathBudgetTick = tick;
-            pathBudgetUsedThisTick = 0;
-        }
-
-        if (pathBudgetUsedThisTick >= Salts_animal_farm.CONFIG.comfortPathfindingBudgetPerTick()) {
-            pathBudgetExhausted = true;
-            return null;
-        }
-
-        pathBudgetUsedThisTick++;
-        pathChecksThisSearch++;
-        return animal.getNavigation().createPath(pos, 0);
-    }
-
-    private void beginPathSearch() {
-        pathChecksThisSearch = 0;
-        pathBudgetExhausted = false;
-        pathSearchLimitReached = false;
-    }
-
-    private boolean canTryAnotherPath() {
-        if (pathChecksThisSearch >= Salts_animal_farm.CONFIG.comfortMaxPathChecksPerSearch()) {
-            pathSearchLimitReached = true;
-            return false;
-        }
-
-        return true;
-    }
-
-    private boolean pathSearchDeferred() {
-        return pathBudgetExhausted || pathSearchLimitReached;
-    }
-
-    private String pathRejectReason() {
-        if (pathBudgetExhausted) {
-            return "path_budget_exhausted";
-        }
-
-        if (pathSearchLimitReached) {
-            return "path_search_limit_reached";
-        }
-
-        return "no_path";
-    }
-
-    private void scheduleDeferredPathRetry(ComfortTask task) {
-        int retryDelay = 20 + animal.getRandom().nextInt(21);
-
-        if (task == ComfortTask.COVER) {
-            nextRainCoverAttemptTick = animal.tickCount + retryDelay;
-        } else {
-            nextAttemptTick = animal.tickCount + retryDelay;
-        }
-
-        debug("scheduleDeferredPathRetry task=" + task.taskName()
-                + " nextAttemptTick=" + nextAttemptTick
-                + " nextRainCoverAttemptTick=" + nextRainCoverAttemptTick
-                + " retryDelay=" + retryDelay);
-    }
+    private boolean pathSearchDeferred() { return search != null; }
 
     private boolean isPathExact(Path path, BlockPos pos) {
         return path != null && path.canReach() && path.getEndNode() != null && path.getEndNode().asBlockPos().equals(pos);
@@ -1098,11 +815,10 @@ public class AnimalComfortGoal extends Goal {
         }
 
         AABB area = animal.getBoundingBox().inflate(2.25D, 1.0D, 2.25D);
-        return !animal.level().getEntities(
-                net.minecraft.world.level.entity.EntityTypeTest.forClass(Animal.class),
+        return FarmEntityQueries.any(animal.level(), Animal.class,
                 area,
                 friend -> friend != animal && friend.isAlive() && friend.getType() == animal.getType()
-        ).isEmpty();
+        );
     }
 
     private boolean hasDangerInterrupt() {
@@ -1183,34 +899,18 @@ public class AnimalComfortGoal extends Goal {
         }
 
         AABB animalArea = centeredAabb(pos).inflate(SPACE_CLEAR_RADIUS, 1.5D, SPACE_CLEAR_RADIUS);
-        if (!animal.level().getEntities(
-                net.minecraft.world.level.entity.EntityTypeTest.forClass(Animal.class),
+        if (FarmEntityQueries.any(animal.level(), Animal.class,
                 animalArea,
                 nearbyAnimal -> nearbyAnimal != animal && nearbyAnimal.isAlive()
-        ).isEmpty()) {
+        )) {
             return false;
         }
 
         AABB mobArea = centeredAabb(pos).inflate(SPACE_MOB_CLEAR_RADIUS, 1.0D, SPACE_MOB_CLEAR_RADIUS);
-        return animal.level().getEntities(
-                net.minecraft.world.level.entity.EntityTypeTest.forClass(Mob.class),
+        return !FarmEntityQueries.any(animal.level(), Mob.class,
                 mobArea,
                 mob -> mob != animal && mob.isAlive()
-        ).isEmpty();
-    }
-
-    private boolean hasOpenSpace(BlockPos pos, SpaceSearchContext context) {
-        if (!hasPassableOpenSpaceBlocks(pos)) {
-            return false;
-        }
-
-        AABB animalArea = centeredAabb(pos).inflate(SPACE_CLEAR_RADIUS, 1.5D, SPACE_CLEAR_RADIUS);
-        if (context.hasAnimalIn(animalArea)) {
-            return false;
-        }
-
-        AABB mobArea = centeredAabb(pos).inflate(SPACE_MOB_CLEAR_RADIUS, 1.0D, SPACE_MOB_CLEAR_RADIUS);
-        return !context.hasMobIn(mobArea);
+        );
     }
 
     private boolean hasPassableOpenSpaceBlocks(BlockPos pos) {
@@ -1244,7 +944,7 @@ public class AnimalComfortGoal extends Goal {
     }
 
     private void recordNeutralTaskCompletion(String reason) {
-        debug("completeTask neutral reason=" + reason
+        if (debugEnabled()) debug(() -> "completeTask neutral reason=" + reason
                 + " task=" + taskNameOrNull()
                 + " target=" + posString(targetPos)
                 + " activeTicks=" + activeTicks
@@ -1270,7 +970,7 @@ public class AnimalComfortGoal extends Goal {
         }
 
         long ageTicks = animal.level().getGameTime() - source.completedTick();
-        debug("copying recent comfort outcome task=" + task.taskName()
+        if (debugEnabled()) debug(() -> "copying recent comfort outcome task=" + task.taskName()
                 + " sourceTask=" + source.taskName()
                 + " sourceEntityId=" + source.sourceEntityId()
                 + " sourceUuid=" + source.sourceUuid()
@@ -1292,7 +992,7 @@ public class AnimalComfortGoal extends Goal {
 
     private void recordTaskSuccess(String reason) {
         String taskName = taskNameOrNull();
-        debug("completeTask success reason=" + reason
+        if (debugEnabled()) debug(() -> "completeTask success reason=" + reason
                 + " task=" + taskName
                 + " target=" + posString(targetPos)
                 + " activeTicks=" + activeTicks
@@ -1303,14 +1003,15 @@ public class AnimalComfortGoal extends Goal {
         weightedAnimal.salts_animal_farm$recordComfortSuccess();
         FarmAnimalComfortResultCache.recordDirectResult(animal, taskName, true);
         playTaskSuccessFeedback();
-        debug("completeTask recorded success weightAfter=" + weightedAnimal.salts_animal_farm$getWeight()
+        if (debugEnabled()) debug(() -> "completeTask recorded success weightAfter=" + weightedAnimal.salts_animal_farm$getWeight()
                 + " streakAfter=" + weightedAnimal.salts_animal_farm$getSuccessfulTaskStreak()
                 + " totalSuccessAfter=" + weightedAnimal.salts_animal_farm$getTotalSuccessfulTasks());
     }
 
-    private void recordTaskFailure() {
+    private void recordTaskFailure(String reason) {
         String taskName = taskNameOrNull();
         weightedAnimal.salts_animal_farm$recordComfortFailure();
+        weightedAnimal.salts_animal_farm$setLastComfortTaskResult("Failed: " + reason);
         if (activeTask != null) {
             FarmAnimalComfortResultCache.recordDirectResult(animal, taskName, false);
         }
@@ -1318,7 +1019,7 @@ public class AnimalComfortGoal extends Goal {
     }
 
     private void recordCopiedTaskSuccess(FarmAnimalComfortResultCache.Entry source) {
-        debug("completeTask copied success sourceTask=" + source.taskName()
+        if (debugEnabled()) debug(() -> "completeTask copied success sourceTask=" + source.taskName()
                 + " sourceEntityId=" + source.sourceEntityId()
                 + " weightBefore=" + weightedAnimal.salts_animal_farm$getWeight()
                 + " streakBefore=" + weightedAnimal.salts_animal_farm$getSuccessfulTaskStreak()
@@ -1327,13 +1028,13 @@ public class AnimalComfortGoal extends Goal {
         weightedAnimal.salts_animal_farm$setLastComfortTaskResult("Copied Success");
         FarmAnimalComfortResultCache.clearDirectResult(animal);
         playTaskSuccessFeedback();
-        debug("completeTask copied success recorded weightAfter=" + weightedAnimal.salts_animal_farm$getWeight()
+        if (debugEnabled()) debug(() -> "completeTask copied success recorded weightAfter=" + weightedAnimal.salts_animal_farm$getWeight()
                 + " streakAfter=" + weightedAnimal.salts_animal_farm$getSuccessfulTaskStreak()
                 + " totalSuccessAfter=" + weightedAnimal.salts_animal_farm$getTotalSuccessfulTasks());
     }
 
     private void recordCopiedTaskFailure(FarmAnimalComfortResultCache.Entry source) {
-        debug("completeTask copied failure sourceTask=" + source.taskName()
+        if (debugEnabled()) debug(() -> "completeTask copied failure sourceTask=" + source.taskName()
                 + " sourceEntityId=" + source.sourceEntityId()
                 + " weightBefore=" + weightedAnimal.salts_animal_farm$getWeight()
                 + " failedStreakBefore=" + weightedAnimal.salts_animal_farm$getFailedTaskStreak()
@@ -1342,12 +1043,13 @@ public class AnimalComfortGoal extends Goal {
         weightedAnimal.salts_animal_farm$setLastComfortTaskResult("Copied Failed");
         FarmAnimalComfortResultCache.clearDirectResult(animal);
         playTaskFailureFeedback();
-        debug("completeTask copied failure recorded weightAfter=" + weightedAnimal.salts_animal_farm$getWeight()
+        if (debugEnabled()) debug(() -> "completeTask copied failure recorded weightAfter=" + weightedAnimal.salts_animal_farm$getWeight()
                 + " failedStreakAfter=" + weightedAnimal.salts_animal_farm$getFailedTaskStreak()
                 + " totalFailedAfter=" + weightedAnimal.salts_animal_farm$getTotalFailedTasks());
     }
 
     private void playTaskSuccessFeedback() {
+        if (!FarmFeedbackLimiter.allow(animal)) return;
         if (animal.level() instanceof ServerLevel level) {
             level.sendParticles(
                     ParticleTypes.HAPPY_VILLAGER,
@@ -1366,6 +1068,7 @@ public class AnimalComfortGoal extends Goal {
     }
 
     private void playTaskFailureFeedback() {
+        if (!FarmFeedbackLimiter.allow(animal)) return;
         if (animal.level() instanceof ServerLevel level) {
             level.sendParticles(
                     ParticleTypes.ANGRY_VILLAGER,
@@ -1388,8 +1091,8 @@ public class AnimalComfortGoal extends Goal {
         int jitter = config.comfortTaskDelayJitterTicks();
         int minimumDelay = Math.max(20, config.comfortTaskAverageDelayTicks() - jitter);
         int randomExtra = jitter <= 0 ? 0 : animal.getRandom().nextInt(jitter * 2 + 1);
-        nextAttemptTick = animal.tickCount + minimumDelay + randomExtra;
-        debug("scheduleNextAttempt nextAttemptTick=" + nextAttemptTick
+        nextAttemptTick = animal.level().getGameTime() + minimumDelay + randomExtra;
+        if (debugEnabled()) debug(() -> "scheduleNextAttempt nextAttemptTick=" + nextAttemptTick
                 + " currentTick=" + animal.tickCount
                 + " minimumDelay=" + minimumDelay
                 + " randomExtra=" + randomExtra
@@ -1398,8 +1101,8 @@ public class AnimalComfortGoal extends Goal {
     }
 
     private void scheduleNextRainCoverAttempt() {
-        nextRainCoverAttemptTick = animal.tickCount + 100 + animal.getRandom().nextInt(41);
-        debug("scheduleNextRainCoverAttempt nextRainCoverAttemptTick=" + nextRainCoverAttemptTick
+        nextRainCoverAttemptTick = animal.level().getGameTime() + 100 + animal.getRandom().nextInt(41);
+        if (debugEnabled()) debug(() -> "scheduleNextRainCoverAttempt nextRainCoverAttemptTick=" + nextRainCoverAttemptTick
                 + " currentTick=" + animal.tickCount);
     }
 
@@ -1408,7 +1111,7 @@ public class AnimalComfortGoal extends Goal {
             return;
         }
 
-        debug("candidate phase=" + phase
+        if (debugEnabled()) debug(() -> "candidate phase=" + phase
                 + " checked=" + checked
                 + " task=" + task.taskName()
                 + " pos=" + posString(candidate)
@@ -1419,6 +1122,10 @@ public class AnimalComfortGoal extends Goal {
     }
 
     private String taskCheckDetails(ComfortTask task, BlockPos pos) {
+        if (pos != null && (!animal.level().isInWorldBounds(pos)
+                || !animal.level().hasChunksAt(pos.offset(-2, -1, -2), pos.offset(2, 2, 2)))) {
+            return "unloaded_or_out_of_world";
+        }
         if (pos == null) {
             return "pos=null";
         }
@@ -1462,6 +1169,10 @@ public class AnimalComfortGoal extends Goal {
     }
 
     private String standingSpotDetails(BlockPos pos) {
+        if (pos != null && (!animal.level().isInWorldBounds(pos)
+                || !animal.level().hasChunksAt(pos.offset(-2, -1, -2), pos.offset(2, 2, 2)))) {
+            return "unloaded_or_out_of_world";
+        }
         if (pos == null) {
             return "pos=null";
         }
@@ -1555,19 +1266,12 @@ public class AnimalComfortGoal extends Goal {
     }
 
     private boolean debugEnabled() {
-        return Salts_animal_farm.CONFIG.enableDetailedDebugInformation();
-    }
-
-    private void debug(String message) {
-        if (!debugEnabled()) {
-            return;
-        }
-
-        Salts_animal_farm.LOGGER.info("[AnimalComfort] {} {}", animalDebugName(), message);
+        return Salts_animal_farm.CONFIG.enableDetailedDebugInformation()
+                && SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal);
     }
 
     private void debug(Supplier<String> messageSupplier) {
-        if (!debugEnabled()) {
+        if (!debugEnabled() || !FarmWorkScheduler.allowDiagnostic(animal)) {
             return;
         }
 
@@ -1656,60 +1360,105 @@ public class AnimalComfortGoal extends Goal {
         }
     }
 
-    private record CoverCandidate(BlockPos pos, int score) {
+    private static final class SpaceSearchContext {
+        private List<Mob> source;
+        private final OccupancyIndex animals = new OccupancyIndex();
+        private final OccupancyIndex mobs = new OccupancyIndex();
+        private int next;
+        private int animalCount;
+        private double x, y, z;
+        private Vec3 crowdCenter;
+        private boolean ready;
+
+        private static SpaceSearchContext create(Animal animal, int radius, int vertical) {
+            SpaceSearchContext context = new SpaceSearchContext();
+            double horizontal = radius + SPACE_MOB_CLEAR_RADIUS + 2.0D;
+            context.source = animal.level().getEntities(EntityTypeTest.forClass(Mob.class),
+                    animal.getBoundingBox().inflate(horizontal, vertical + 2.0D, horizontal),
+                    mob -> mob != animal && mob.isAlive());
+            return context;
+        }
+
+        private boolean prepare(FarmWorkScheduler budget) {
+            for (int count = 0; !ready && count < 128; count++) {
+                if (next == source.size()) {
+                    crowdCenter = animalCount == 0 ? null : new Vec3(x / animalCount, y / animalCount, z / animalCount);
+                    source = null;
+                    ready = true;
+                    break;
+                }
+                if (!budget.occupant()) return false;
+                Mob mob = source.get(next++);
+                mobs.add(mob.getBoundingBox());
+                if (mob instanceof Animal) {
+                    animals.add(mob.getBoundingBox());
+                    animalCount++; x += mob.getX(); y += mob.getY(); z += mob.getZ();
+                }
+            }
+            return ready;
+        }
+
+        private Vec3 crowdCenter() { return crowdCenter; }
+        private SpaceProbe probe(AABB center) {
+            return new SpaceProbe(animals.probe(center.inflate(SPACE_CLEAR_RADIUS, 1.5D, SPACE_CLEAR_RADIUS)),
+                    mobs.probe(center.inflate(SPACE_MOB_CLEAR_RADIUS, 1.0D, SPACE_MOB_CLEAR_RADIUS)));
+        }
     }
 
-    private record SpaceCandidate(BlockPos pos, double score, String phase) {
+    private static final class SpaceProbe {
+        private final OccupancyIndex.Probe animals;
+        private final OccupancyIndex.Probe mobs;
+        private boolean animalsClear;
+        private SpaceProbe(OccupancyIndex.Probe animals, OccupancyIndex.Probe mobs) { this.animals = animals; this.mobs = mobs; }
+        /** -1 waits, 0 is clear, 1 is occupied. */
+        private int advance(FarmWorkScheduler budget) {
+            if (!animalsClear) {
+                int result = animals.advance(budget);
+                if (result != 0) return result;
+                animalsClear = true;
+            }
+            return mobs.advance(budget);
+        }
     }
 
-    private record SpaceSearchContext(List<Animal> animals, List<Mob> mobs, Vec3 crowdCenter) {
-        private static SpaceSearchContext create(Animal animal, int searchRadius, int verticalSearch) {
-            double horizontalInflation = searchRadius + SPACE_MOB_CLEAR_RADIUS + 2.0D;
-            double verticalInflation = verticalSearch + 2.0D;
-            AABB area = animal.getBoundingBox().inflate(horizontalInflation, verticalInflation, horizontalInflation);
-            List<Mob> mobs = animal.level().getEntities(
-                    EntityTypeTest.forClass(Mob.class),
-                    area,
-                    mob -> mob != animal && mob.isAlive()
-            );
-            List<Animal> animals = new ArrayList<>();
-            double x = 0.0D;
-            double y = 0.0D;
-            double z = 0.0D;
+    private static final class OccupancyIndex {
+        private final java.util.Map<Long, List<AABB>> cells = new java.util.HashMap<>();
+        private final List<AABB> oversized = new ArrayList<>();
 
-            for (Mob mob : mobs) {
-                if (mob instanceof Animal nearbyAnimal) {
-                    animals.add(nearbyAnimal);
-                    x += nearbyAnimal.getX();
-                    y += nearbyAnimal.getY();
-                    z += nearbyAnimal.getZ();
-                }
-            }
-
-            Vec3 crowdCenter = animals.isEmpty()
-                    ? null
-                    : new Vec3(x / animals.size(), y / animals.size(), z / animals.size());
-            return new SpaceSearchContext(animals, mobs, crowdCenter);
+        private void add(AABB box) {
+            int minX = cell(box.minX), maxX = cell(box.maxX), minZ = cell(box.minZ), maxZ = cell(box.maxZ);
+            if ((long) (maxX - minX + 1) * (maxZ - minZ + 1) > 256) { oversized.add(box); return; }
+            for (int x = minX; x <= maxX; x++) for (int z = minZ; z <= maxZ; z++)
+                cells.computeIfAbsent(key(x,z), ignored -> new ArrayList<>()).add(box);
         }
 
-        private boolean hasAnimalIn(AABB area) {
-            for (Animal animal : animals) {
-                if (animal.getBoundingBox().intersects(area)) {
-                    return true;
+        private Probe probe(AABB area) { return new Probe(area); }
+
+        private final class Probe {
+            private final AABB area;
+            private final int minX, maxX, maxZ;
+            private int x, z;
+            private List<AABB> current = oversized;
+            private int index;
+            private Probe(AABB area) {
+                this.area = area;
+                minX = x = cell(area.minX); maxX = cell(area.maxX);
+                z = cell(area.minZ); maxZ = cell(area.maxZ);
+            }
+            private int advance(FarmWorkScheduler budget) {
+                while (true) {
+                    while (current != null && index < current.size()) {
+                        if (!budget.occupant()) return -1;
+                        if (current.get(index++).intersects(area)) return 1;
+                    }
+                    if (z > maxZ) return 0;
+                    if (!budget.occupant()) return -1;
+                    current = cells.get(key(x,z)); index = 0;
+                    if (++x > maxX) { x = minX; z++; }
                 }
             }
-
-            return false;
         }
-
-        private boolean hasMobIn(AABB area) {
-            for (Mob mob : mobs) {
-                if (mob.getBoundingBox().intersects(area)) {
-                    return true;
-                }
-            }
-
-            return false;
-        }
+        private static int cell(double coordinate) { return (int) Math.floor(coordinate / 4.0D); }
+        private static long key(int x, int z) { return ((long) x << 32) ^ (z & 0xffffffffL); }
     }
 }

@@ -1,0 +1,31 @@
+// Keep smoke tests separate from the developer's run directories and worlds.
+gradle.projectsEvaluated {
+  gradle.rootProject.allprojects {
+    tasks.withType(JavaExec).configureEach {
+        if (name == 'runServer') {
+            def smokeDirectory = rootProject.file(
+                "build/compatibility-smoke/${providers.gradleProperty('compatibilitySmokeId').get()}/${project.path.substring(1).replace(':', '/')}")
+            workingDir(smokeDirectory)
+            if (hasProperty('gameDirectory')) {
+                gameDirectory.set(smokeDirectory)
+            }
+            // Loom sets JavaExec's working directory again when the task runs.
+            if (project.extensions.findByName('loom') != null) {
+                project.extensions.getByName('loom').runs.named('server') {
+                    runDirectory.set(smokeDirectory)
+                }
+            }
+            def moddev = project.extensions.findByName('neoForge') ?:
+                project.extensions.findByName('legacyForge')
+            if (moddev != null) {
+                moddev.runs.named('server') {
+                    gameDirectory.set(smokeDirectory)
+                    programArgument('nogui')
+                }
+            }
+            standardInput = System.in
+            jvmArgs('-Dmixin.debug.countInjections=true')
+        }
+    }
+  }
+}

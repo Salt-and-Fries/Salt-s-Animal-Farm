@@ -1,0 +1,50 @@
+// An isolated test-only prelaunch mod transforms client classes without opening a window.
+gradle.beforeProject { target ->
+    if (target.name == 'fabric' && target.providers.gradleProperty('clientSmokeLoaderVersion').isPresent()) {
+        def version = target.providers.gradleProperty('clientSmokeLoaderVersion').get()
+        target.configurations.configureEach {
+            resolutionStrategy.force("net.fabricmc:fabric-loader:${version}")
+        }
+    }
+}
+gradle.projectsEvaluated {
+    rootProject.allprojects.findAll { it.name == 'fabric' }.each { target ->
+        def main = target.sourceSets.main
+        def output = target.layout.buildDirectory.dir('client-smoke/classes')
+        def compile = target.tasks.register('compileClientSmoke', JavaCompile) {
+            dependsOn(target.tasks.named('classes'))
+            source(rootProject.file('scripts/tests/ClientMixinSmoke.java'))
+            classpath = main.compileClasspath + main.output
+            destinationDirectory.set(output)
+            javaCompiler.set(target.tasks.named('compileJava', JavaCompile).get().javaCompiler)
+            options.encoding = 'UTF-8'
+        }
+        def descriptor = target.layout.buildDirectory.file('client-smoke/resources/fabric.mod.json')
+        def metadata = target.tasks.register('clientSmokeMetadata') {
+            outputs.file(descriptor)
+            doLast {
+                descriptor.get().asFile.parentFile.mkdirs()
+                descriptor.get().asFile.text = '{"schemaVersion":1,"id":"saf_client_smoke","version":"1","environment":"client","entrypoints":{"preLaunch":["ClientMixinSmoke"]}}'
+            }
+        }
+        def harness = target.tasks.register('clientSmokeJar', Jar) {
+            dependsOn(compile, metadata)
+            archiveFileName.set('saf-client-smoke.jar')
+            destinationDirectory.set(target.layout.buildDirectory.dir('client-smoke'))
+            from(output)
+            from(descriptor.map { it.asFile.parentFile })
+        }
+        def directory = rootProject.layout.buildDirectory.dir("client-smoke/${providers.gradleProperty('clientSmokeId').get()}/${target.path.substring(1).replace(':', '/')}")
+        target.extensions.getByName('loom').runs.named('client') { runDirectory.set(directory) }
+        target.tasks.named('runClient', JavaExec) {
+            dependsOn(harness)
+            workingDir(directory)
+            jvmArgs('-Djava.awt.headless=true', '-Dmixin.debug.countInjections=true')
+            doFirst {
+                def mods = new File(directory.get().asFile, 'mods')
+                mods.mkdirs()
+                rootProject.copy { from(harness.get().archiveFile); into(mods) }
+            }
+        }
+    }
+}

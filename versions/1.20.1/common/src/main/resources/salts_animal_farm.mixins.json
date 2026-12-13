@@ -13,7 +13,10 @@
   ],
   "client": [
     "client.EntityRendererMixin",
-    "client.LivingEntityRendererMixin"
+    "client.LivingEntityRendererMixin",
+    "client.MinecraftReloadMixin",
+    "client.ClientTagsMixin",
+    "client.ClientDisconnectMixin"
   ],
   "injectors": {
     "defaultRequire": 1

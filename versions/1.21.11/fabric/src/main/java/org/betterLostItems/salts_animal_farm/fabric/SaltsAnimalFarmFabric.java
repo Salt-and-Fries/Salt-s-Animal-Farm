@@ -33,6 +33,7 @@ public final class SaltsAnimalFarmFabric implements ModInitializer {
             return true;
         });
 
+        SaltsAnimalFarmPlatform.setPacketCapability((player, state) -> ServerPlayNetworking.canSend(player, state ? FarmAnimalStatePayload.TYPE : FarmDebugDataPayload.TYPE));
         Salts_animal_farm.init(FabricLoader.getInstance().getConfigDir());
         registerPayloads();
         registerEvents();
@@ -49,9 +50,11 @@ public final class SaltsAnimalFarmFabric implements ModInitializer {
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 AnimalFarmDebugCommands.register(dispatcher));
         ServerTickEvents.END_SERVER_TICK.register(server -> {
+            org.betterLostItems.salts_animal_farm.entity.FarmWorkScheduler.onEndServerTick(server);
             FarmAnimalStateSender.onEndServerTick(server);
             AnimalFarmDebugDataSender.onEndServerTick(server);
         });
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(org.betterLostItems.salts_animal_farm.entity.FarmWorkScheduler::onServerStopped);
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             FarmAnimalStateSender.onPlayerDisconnect(handler.player);
             AnimalFarmDebugDataSender.onPlayerDisconnect(handler.player);

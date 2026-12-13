@@ -1,5 +1,7 @@
 package org.betterLostItems.salts_animal_farm.client.config;
 
+import org.betterLostItems.salts_animal_farm.config.ConfigPersistence;
+
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -85,6 +87,16 @@ import java.util.function.IntConsumer;
 import java.util.stream.StreamSupport;
 
 public class SaltsAnimalFarmConfigScreen extends Screen {
+    private final UiMemo memo = new UiMemo();
+    private static final ClassValue<List<Field>> PREVIEW_FIELDS = new ClassValue<>() {
+        @Override protected List<Field> computeValue(Class<?> type) {
+            List<Field> fields = new ArrayList<>();
+            for (Class<?> cursor = type; cursor != null && EntityRenderState.class.isAssignableFrom(cursor); cursor = cursor.getSuperclass()) {
+                for (Field field : cursor.getDeclaredFields()) if (!field.getType().isPrimitive() && field.trySetAccessible()) fields.add(field);
+            }
+            return List.copyOf(fields);
+        }
+    };
     private static final int NORMAL_TEXT = 0xFFE8E8E8;
     private static final int MUTED_TEXT = 0xFFA9A9A9;
     private static final int ERROR_TEXT = 0xFFFF5555;
@@ -133,6 +145,11 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
         graphics.centeredText(font, title, width / 2, 10, 0xFFFFFFFF);
         graphics.text(font, Component.literal(status), 20, height - 22, status.startsWith("Invalid") ? ERROR_TEXT : MUTED_TEXT);
+    }
+
+    @Override
+    public void removed() {
+        ConfigPersistence.flush();
     }
 
     @Override
@@ -215,6 +232,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
                 () -> minecraft.setScreen(new BlockPickerScreen(this))
         );
 
+        list.addInt("Feedback Budget Per Area", "Maximum comfort sound/particle bursts per 16x16 area per tick; 0 is unlimited.", values.comfortFeedbackBudgetPerAreaTick, value -> values.comfortFeedbackBudgetPerAreaTick = value);
         list.addSection("Comfort Timing");
         list.addInt("Average Task Delay Ticks", "Average delay between comfort task attempts. Twenty ticks is about one second.", values.comfortTaskAverageDelayTicks, value -> values.comfortTaskAverageDelayTicks = value);
         list.addInt("Delay Jitter Ticks", "Random timing spread so animals do not all act on the same tick.", values.comfortTaskDelayJitterTicks, value -> values.comfortTaskDelayJitterTicks = value);
@@ -742,6 +760,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     }
 
     private final class MobPickerScreen extends Screen {
+    private final UiMemo memo = new UiMemo();
         private final SaltsAnimalFarmConfigScreen owner;
         private final MobListKind kind;
         private final Map<EntityType<?>, LivingEntity> previewEntities = new HashMap<>();
@@ -879,6 +898,10 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         }
 
         private List<MobOption> allMobOptions() {
+            return memo.get("allMobOptions", "catalog", this::uncachedallMobOptions);
+        }
+
+        private List<MobOption> uncachedallMobOptions() {
             return BuiltInRegistries.ENTITY_TYPE.entrySet()
                     .stream()
                     .map(entry -> entry.getValue())
@@ -1064,14 +1087,13 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         }
 
         private LivingEntity previewEntity(EntityType<?> type) {
+            return memo.get("preview-entity:" + idString(type), "preview", () -> uncachedPreviewEntity(type));
+        }
+
+        private LivingEntity uncachedPreviewEntity(EntityType<?> type) {
             Level level = minecraft.player == null ? minecraft.level : minecraft.player.level();
             if (level == null) {
                 return null;
-            }
-
-            LivingEntity cached = previewEntities.get(type);
-            if (cached != null && cached.level() == level) {
-                return cached;
             }
 
             try {
@@ -1086,7 +1108,6 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
                     if (living instanceof Mob mob) {
                         mob.setNoAi(true);
                     }
-                    previewEntities.put(type, living);
                     return living;
                 }
             } catch (RuntimeException ignored) {
@@ -1100,7 +1121,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
             EntityRenderer<?, ?> renderer = ((EntityRenderDispatcherAccessor) minecraft.getEntityRenderDispatcher())
                     .salts_animal_farm$getRenderers()
                     .get(type);
-            if (renderer == null) {
+            if (renderer == null || memo.get("failed-render:" + idString(type), "failure", () -> false)) {
                 return null;
             }
 
@@ -1109,6 +1130,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
                 preparePreviewState(type, state);
                 return state;
             } catch (RuntimeException exception) {
+                memo.putFailure("failed-render:" + idString(type));
                 return null;
             }
         }
@@ -1143,11 +1165,8 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         }
 
         private void fillNullRenderStateDefaults(EntityRenderState state) {
-            for (Class<?> type = state.getClass(); type != null && EntityRenderState.class.isAssignableFrom(type); type = type.getSuperclass()) {
-                for (Field field : type.getDeclaredFields()) {
-                    if (!field.trySetAccessible() || field.getType().isPrimitive()) {
-                        continue;
-                    }
+            {
+                for (Field field : PREVIEW_FIELDS.get(state.getClass())) {
 
                     try {
                         if (field.get(state) != null) {
@@ -1408,6 +1427,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     }
 
     private final class BlockPickerScreen extends Screen {
+    private final UiMemo memo = new UiMemo();
         private final SaltsAnimalFarmConfigScreen owner;
         private final LinkedHashSet<String> explicitCustomEntries = new LinkedHashSet<>();
         private BlockGridList blockList;
@@ -1703,6 +1723,10 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
 
         @SuppressWarnings("unchecked")
         private List<BlockChoice> allBlockTagChoices() {
+            return memo.get("allBlockTagChoices", "catalog", this::uncachedallBlockTagChoices);
+        }
+
+        private List<BlockChoice> uncachedallBlockTagChoices() {
             Map<Identifier, TagKey<Block>> tags = new LinkedHashMap<>();
             for (Field field : BlockTags.class.getFields()) {
                 if (!TagKey.class.isAssignableFrom(field.getType())) {
@@ -1773,6 +1797,10 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         }
 
         private List<BlockChoice> allBlockChoices() {
+            return memo.get("allBlockChoices", "catalog", this::uncachedallBlockChoices);
+        }
+
+        private List<BlockChoice> uncachedallBlockChoices() {
             return BuiltInRegistries.BLOCK.entrySet()
                     .stream()
                     .map(entry -> entry.getValue())
@@ -1831,6 +1859,10 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         }
 
         private List<ItemStack> tagPreviewStacks(TagKey<Block> tag) {
+            return memo.get("tag-preview:" + tag.location(), "catalog", () -> uncachedTagPreviewStacks(tag));
+        }
+
+        private List<ItemStack> uncachedTagPreviewStacks(TagKey<Block> tag) {
             LinkedHashSet<Block> blocks = new LinkedHashSet<>();
             StreamSupport.stream(BuiltInRegistries.BLOCK.getTagOrEmpty(tag).spliterator(), false)
                     .map(Holder::value)
@@ -1843,65 +1875,49 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
             return blocks.stream()
                     .filter(block -> block.asItem() != Items.AIR)
                     .sorted(Comparator.comparing(block -> block.getName().getString().toLowerCase(Locale.ROOT)))
+                    .limit(16)
                     .map(this::safeBlockStack)
                     .filter(stack -> !stack.isEmpty())
                     .toList();
         }
 
         private boolean collectBlocksFromTagResources(Identifier tagId, LinkedHashSet<Block> blocks, Set<Identifier> visiting) {
-            if (!visiting.add(tagId)) {
-                return false;
-            }
-
-            boolean foundResource = false;
-            Identifier resourceId = Identifier.fromNamespaceAndPath(tagId.getNamespace(), "tags/block/" + tagId.getPath() + ".json");
-            for (Resource resource : minecraft.getResourceManager().getResourceStack(resourceId)) {
-                foundResource = true;
-                try (BufferedReader reader = resource.openAsReader()) {
-                    collectBlocksFromTagJson(reader, blocks, visiting);
-                } catch (IOException | RuntimeException ignored) {
-                }
-            }
-
-            if (!foundResource) {
-                foundResource = collectBlocksFromClasspathTag(tagId, blocks, visiting);
-            }
-
+            if (!visiting.add(tagId)) return false;
+            List<JsonObject> resources = memo.get("tag-json:" + tagId, "catalog", () -> loadTagJson(tagId));
+            for (JsonObject tag : resources) collectBlocksFromParsedTag(tag, blocks, visiting);
             visiting.remove(tagId);
-            return foundResource;
+            return !resources.isEmpty();
         }
 
-        private boolean collectBlocksFromClasspathTag(Identifier tagId, LinkedHashSet<Block> blocks, Set<Identifier> visiting) {
-            boolean foundResource = false;
-            String resourcePath = "data/" + tagId.getNamespace() + "/tags/block/" + tagId.getPath() + ".json";
-            LinkedHashSet<ClassLoader> classLoaders = new LinkedHashSet<>();
-            classLoaders.add(SaltsAnimalFarmConfigScreen.class.getClassLoader());
-            classLoaders.add(BlockTags.class.getClassLoader());
-            classLoaders.add(Thread.currentThread().getContextClassLoader());
-
-            try {
-                for (ClassLoader classLoader : classLoaders) {
-                    if (classLoader == null) {
-                        continue;
-                    }
-
-                    Enumeration<URL> resources = classLoader.getResources(resourcePath);
-                    while (resources.hasMoreElements()) {
-                        foundResource = true;
-                        URL resourceUrl = resources.nextElement();
-                        try (BufferedReader reader = new BufferedReader(new InputStreamReader(resourceUrl.openStream()))) {
-                            collectBlocksFromTagJson(reader, blocks, visiting);
-                        } catch (IOException | RuntimeException ignored) {
-                        }
-                    }
-                }
-            } catch (IOException ignored) {
+        private List<JsonObject> loadTagJson(Identifier tagId) {
+            List<JsonObject> parsed = new ArrayList<>();
+            Identifier id = Identifier.fromNamespaceAndPath(tagId.getNamespace(), "tags/block/" + tagId.getPath() + ".json");
+            List<Resource> resources = minecraft.getResourceManager().getResourceStack(id);
+            for (Resource resource : resources) {
+                try (BufferedReader reader = resource.openAsReader()) { parsed.add(JsonParser.parseReader(reader).getAsJsonObject()); }
+                catch (IOException | RuntimeException ignored) { }
             }
-            return foundResource;
+            if (!resources.isEmpty()) return List.copyOf(parsed);
+            Set<String> seen = new LinkedHashSet<>();
+            Set<ClassLoader> loaders = new LinkedHashSet<>();
+            loaders.add(SaltsAnimalFarmConfigScreen.class.getClassLoader()); loaders.add(BlockTags.class.getClassLoader());
+            loaders.add(Thread.currentThread().getContextClassLoader());
+            for (ClassLoader loader : loaders) {
+                if (loader == null) continue;
+                try {
+                    Enumeration<URL> urls = loader.getResources("data/" + tagId.getNamespace() + "/tags/block/" + tagId.getPath() + ".json");
+                    while (urls.hasMoreElements()) {
+                        URL url = urls.nextElement();
+                        if (!seen.add(url.toExternalForm())) continue;
+                        try (BufferedReader reader = new BufferedReader(new InputStreamReader(url.openStream()))) { parsed.add(JsonParser.parseReader(reader).getAsJsonObject()); }
+                        catch (IOException | RuntimeException ignored) { }
+                    }
+                } catch (IOException ignored) { }
+            }
+            return List.copyOf(parsed);
         }
 
-        private void collectBlocksFromTagJson(BufferedReader reader, LinkedHashSet<Block> blocks, Set<Identifier> visiting) {
-            JsonObject tagJson = JsonParser.parseReader(reader).getAsJsonObject();
+        private void collectBlocksFromParsedTag(JsonObject tagJson, LinkedHashSet<Block> blocks, Set<Identifier> visiting) {
             if (tagJson.has("replace") && tagJson.get("replace").getAsBoolean()) {
                 blocks.clear();
             }
@@ -2199,6 +2215,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         private int franticRepathTicks;
         private double franticMoveSpeed;
         private boolean enableDetailedDebugInformation;
+        private int comfortFeedbackBudgetPerAreaTick;
 
         private static MutableConfig from(SaltsAnimalFarmConfig config) {
             MutableConfig values = new MutableConfig();
@@ -2246,6 +2263,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
             franticRepathTicks = config.franticRepathTicks();
             franticMoveSpeed = config.franticMoveSpeed();
             enableDetailedDebugInformation = config.enableDetailedDebugInformation();
+            comfortFeedbackBudgetPerAreaTick = config.comfortFeedbackBudgetPerAreaTick();
         }
 
         private SaltsAnimalFarmConfig toConfig() {
@@ -2288,7 +2306,8 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
                     franticDurationTicks,
                     franticRepathTicks,
                     franticMoveSpeed,
-                    enableDetailedDebugInformation
+                    enableDetailedDebugInformation,
+                    comfortFeedbackBudgetPerAreaTick
             );
         }
     }

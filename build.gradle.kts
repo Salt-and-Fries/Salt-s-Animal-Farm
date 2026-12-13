@@ -42,11 +42,55 @@ prism {
         license = "MIT"
     }
 
+    version("26.3") {
+        common {
+            compileOnly("com.google.code.gson:gson:2.10.1")
+        }
+
+        fabric {
+            loaderVersion = "0.20.1"
+            fabricApi("0.165.0+26.3")
+            datagen()
+
+            dependencies {
+                modCompileOnly("com.terraformersmc:modmenu:21.0.0")
+                if (project.hasProperty("includeModMenu")) {
+                    modRuntimeOnly("com.terraformersmc:modmenu:21.0.0")
+                }
+            }
+        }
+
+        neoforge {
+            loaderVersion = "26.3.0.99"
+        }
+    }
+
+    version("26.2") {
+        common {
+            compileOnly("com.google.code.gson:gson:2.10.1")
+        }
+
+        fabric {
+            loaderVersion = "0.20.1"
+            fabricApi("0.161.0+26.2")
+            datagen()
+
+            dependencies {
+                modCompileOnly("com.terraformersmc:modmenu:20.0.3")
+                if (project.hasProperty("includeModMenu")) {
+                    modRuntimeOnly("com.terraformersmc:modmenu:20.0.3")
+                }
+            }
+        }
+
+        neoforge {
+            loaderVersion = "26.2.0.93"
+        }
+    }
+
     version("26.1.2") {
         common {
-            dependencies {
-                compileOnly("com.google.code.gson:gson:2.10.1")
-            }
+            compileOnly("com.google.code.gson:gson:2.10.1")
         }
 
         fabric {
@@ -64,59 +108,71 @@ prism {
 
         neoforge {
             loaderVersion = "26.1.2.61-beta"
-            loaderVersionRange = "[4,)"
         }
     }
 
     version("1.21.11") {
         common {
-            dependencies {
-                compileOnly("com.google.code.gson:gson:2.10.1")
-            }
+            compileOnly("com.google.code.gson:gson:2.10.1")
         }
 
         fabric {
             loaderVersion = "0.19.2"
             fabricApi("0.141.4+1.21.11")
             datagen()
+
+            dependencies {
+                modCompileOnly("com.terraformersmc:modmenu:17.0.0")
+                if (project.hasProperty("includeModMenu")) {
+                    modRuntimeOnly("com.terraformersmc:modmenu:17.0.0")
+                }
+            }
         }
 
         neoforge {
             loaderVersion = "21.11.42"
-            loaderVersionRange = "[4,)"
         }
     }
 
     version("1.21.1") {
         common {
-            dependencies {
-                compileOnly("com.google.code.gson:gson:2.10.1")
-            }
+            compileOnly("com.google.code.gson:gson:2.10.1")
         }
 
         fabric {
             loaderVersion = "0.16.10"
             fabricApi("0.116.1+1.21.1")
             datagen()
+
+            dependencies {
+                modCompileOnly("com.terraformersmc:modmenu:11.0.3")
+                if (project.hasProperty("includeModMenu")) {
+                    modRuntimeOnly("com.terraformersmc:modmenu:11.0.3")
+                }
+            }
         }
 
         neoforge {
             loaderVersion = "21.1.222"
-            loaderVersionRange = "[4,)"
         }
     }
 
     version("1.20.1") {
         common {
-            dependencies {
-                compileOnly("com.google.code.gson:gson:2.10.1")
-            }
+            compileOnly("com.google.code.gson:gson:2.10.1")
         }
 
         fabric {
             loaderVersion = "0.16.10"
             fabricApi("0.92.6+1.20.1")
             datagen()
+
+            dependencies {
+                modCompileOnly("com.terraformersmc:modmenu:7.2.2")
+                if (project.hasProperty("includeModMenu")) {
+                    modRuntimeOnly("com.terraformersmc:modmenu:7.2.2")
+                }
+            }
         }
 
         forge {

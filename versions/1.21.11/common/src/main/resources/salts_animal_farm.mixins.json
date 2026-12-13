@@ -12,7 +12,11 @@
   ],
   "client": [
     "client.EntityRendererMixin",
-    "client.LivingEntityRendererMixin"
+    "client.LivingEntityRendererMixin",
+    "client.MinecraftReloadMixin",
+    "client.ClientTagsMixin",
+    "client.ClientDisconnectMixin",
+    "client.FarmRenderStateMixin"
   ],
   "injectors": {
     "defaultRequire": 1

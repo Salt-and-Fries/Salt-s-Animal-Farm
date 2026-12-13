@@ -1,5 +1,7 @@
 package org.betterLostItems.salts_animal_farm.client.config;
 
+import org.betterLostItems.salts_animal_farm.config.ConfigPersistence;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -42,6 +44,7 @@ import java.util.function.Supplier;
 import java.util.stream.StreamSupport;
 
 public class SaltsAnimalFarmConfigScreen extends Screen {
+    private final UiMemo memo = new UiMemo();
     private static final int NORMAL_TEXT = 0xFFE8E8E8;
     private static final int MUTED_TEXT = 0xFFA9A9A9;
     private static final int ERROR_TEXT = 0xFFFF5555;
@@ -83,6 +86,11 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         super.render(graphics, mouseX, mouseY, partialTick);
         graphics.drawCenteredString(font, title, width / 2, 10, 0xFFFFFFFF);
         graphics.drawString(font, Component.literal(status), 20, height - 22, status.startsWith("Invalid") ? ERROR_TEXT : MUTED_TEXT);
+    }
+
+    @Override
+    public void removed() {
+        ConfigPersistence.flush();
     }
 
     @Override
@@ -184,6 +192,10 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     }
 
     private List<SettingRow> buildSettingsRows() {
+            return memo.get("buildSettingsRows", List.of(Salts_animal_farm.CONFIG, width, height, previewDifficulty()), this::uncachedbuildSettingsRows);
+        }
+
+        private List<SettingRow> uncachedbuildSettingsRows() {
         List<SettingRow> rows = new ArrayList<>();
         SaltsAnimalFarmConfig screenConfig = values.toConfig().sanitized();
         SaltsAnimalFarmConfig.Preset selectedPreset = screenConfig.selectedPreset();
@@ -207,6 +219,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         rows.add(new ActionRow("Scary Mobs", () -> selectionSummary(values.scaryMobs, "entry", "entries"), "Choose which mobs farm animals treat as scary threats.", () -> minecraft.setScreen(new MobPickerScreen(this, MobListKind.SCARY_MOBS))));
         rows.add(new ActionRow("Soft Blocks", () -> selectionSummary(values.softBlocks, "entry", "entries"), "Choose block tags and blocks that count as soft nap spots.", () -> minecraft.setScreen(new BlockPickerScreen(this))));
 
+        intRow(rows, "Feedback Budget Per Area", "Maximum comfort sound/particle bursts per 16x16 area per tick; 0 is unlimited.", () -> values.comfortFeedbackBudgetPerAreaTick, value -> values.comfortFeedbackBudgetPerAreaTick = value);
         section(rows, "Comfort Timing");
         intRow(rows, "Average Task Delay Ticks", "Average delay between comfort task attempts. Twenty ticks is about one second.", () -> values.comfortTaskAverageDelayTicks, value -> values.comfortTaskAverageDelayTicks = value);
         intRow(rows, "Delay Jitter Ticks", "Random timing spread so animals do not all act on the same tick.", () -> values.comfortTaskDelayJitterTicks, value -> values.comfortTaskDelayJitterTicks = value);
@@ -793,6 +806,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     }
 
     private final class MobPickerScreen extends Screen {
+    private final UiMemo memo = new UiMemo();
         private final SaltsAnimalFarmConfigScreen owner;
         private final MobListKind kind;
         private int scroll;
@@ -921,6 +935,10 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         }
 
         private List<MobRow> mobRows() {
+            return memo.get("mobRows", List.of(Salts_animal_farm.CONFIG, width, height, query, filterEnabled), this::uncachedmobRows);
+        }
+
+        private List<MobRow> uncachedmobRows() {
             List<MobRow> rows = new ArrayList<>();
             for (String entry : customMobEntries()) {
                 if (matchesQuery(searchText(entry, "custom"), query)) {
@@ -938,6 +956,10 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         }
 
         private List<MobOption> allMobOptions() {
+            return memo.get("allMobOptions", "catalog", this::uncachedallMobOptions);
+        }
+
+        private List<MobOption> uncachedallMobOptions() {
             return BuiltInRegistries.ENTITY_TYPE.entrySet()
                     .stream()
                     .map(Map.Entry::getValue)
@@ -1178,6 +1200,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     }
 
     private final class BlockPickerScreen extends Screen {
+    private final UiMemo memo = new UiMemo();
         private final SaltsAnimalFarmConfigScreen owner;
         private int scroll;
         private boolean scrollbarDragging;
@@ -1293,6 +1316,10 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         }
 
         private List<BlockGridRow> blockRows() {
+            return memo.get("blockRows", List.of(Salts_animal_farm.CONFIG, width, height, query), this::uncachedblockRows);
+        }
+
+        private List<BlockGridRow> uncachedblockRows() {
             List<BlockGridRow> rows = new ArrayList<>();
             List<BlockChoice> custom = customBlockChoices().stream().filter(choice -> matchesQuery(choice.searchable, query)).toList();
             List<BlockChoice> tags = allBlockTagChoices().stream().filter(choice -> matchesQuery(choice.searchable, query)).toList();
@@ -1326,6 +1353,10 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
 
         @SuppressWarnings("unchecked")
         private List<BlockChoice> allBlockTagChoices() {
+            return memo.get("allBlockTagChoices", "catalog", this::uncachedallBlockTagChoices);
+        }
+
+        private List<BlockChoice> uncachedallBlockTagChoices() {
             Map<ResourceLocation, TagKey<Block>> tags = new LinkedHashMap<>();
             for (Field field : BlockTags.class.getFields()) {
                 if (!TagKey.class.isAssignableFrom(field.getType())) {
@@ -1349,6 +1380,10 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         }
 
         private List<BlockChoice> allBlockChoices() {
+            return memo.get("allBlockChoices", "catalog", this::uncachedallBlockChoices);
+        }
+
+        private List<BlockChoice> uncachedallBlockChoices() {
             return BuiltInRegistries.BLOCK.entrySet()
                     .stream()
                     .map(Map.Entry::getValue)
@@ -1726,6 +1761,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         private int franticRepathTicks;
         private double franticMoveSpeed;
         private boolean enableDetailedDebugInformation;
+        private int comfortFeedbackBudgetPerAreaTick;
 
         private static MutableConfig from(SaltsAnimalFarmConfig config) {
             MutableConfig values = new MutableConfig();
@@ -1773,6 +1809,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
             franticRepathTicks = config.franticRepathTicks();
             franticMoveSpeed = config.franticMoveSpeed();
             enableDetailedDebugInformation = config.enableDetailedDebugInformation();
+            comfortFeedbackBudgetPerAreaTick = config.comfortFeedbackBudgetPerAreaTick();
         }
 
         private SaltsAnimalFarmConfig toConfig() {
@@ -1815,7 +1852,8 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
                     franticDurationTicks,
                     franticRepathTicks,
                     franticMoveSpeed,
-                    enableDetailedDebugInformation
+                    enableDetailedDebugInformation,
+                    comfortFeedbackBudgetPerAreaTick
             );
         }
     }

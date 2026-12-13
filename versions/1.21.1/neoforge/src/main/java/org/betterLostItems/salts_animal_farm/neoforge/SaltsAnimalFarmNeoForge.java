@@ -62,12 +62,13 @@ public final class SaltsAnimalFarmNeoForge {
         registrar.playToClient(FarmDebugDataPayload.TYPE, FarmDebugDataPayload.CODEC, (payload, context) ->
                 context.enqueueWork(() -> AnimalFarmClientDebug.setEntityDebugData(payload.entries())));
         registrar.playToClient(FarmAnimalStatePayload.TYPE, FarmAnimalStatePayload.CODEC, (payload, context) ->
-                context.enqueueWork(() -> AnimalFarmClientDebug.setEntitySickStates(payload.entries())));
+                context.enqueueWork(() -> AnimalFarmClientDebug.setEntitySickStates(payload)));
     }
 
     private static void registerEvents() {
         NeoForge.EVENT_BUS.addListener(SaltsAnimalFarmNeoForge::onRegisterCommands);
         NeoForge.EVENT_BUS.addListener(SaltsAnimalFarmNeoForge::onServerTick);
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStoppedEvent event) -> org.betterLostItems.salts_animal_farm.entity.FarmWorkScheduler.onServerStopped(event.getServer()));
         NeoForge.EVENT_BUS.addListener(SaltsAnimalFarmNeoForge::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(SaltsAnimalFarmNeoForge::onEntityInteract);
         NeoForge.EVENT_BUS.addListener(SaltsAnimalFarmNeoForge::onLivingDamage);
@@ -79,6 +80,7 @@ public final class SaltsAnimalFarmNeoForge {
     }
 
     private static void onServerTick(ServerTickEvent.Post event) {
+        org.betterLostItems.salts_animal_farm.entity.FarmWorkScheduler.onEndServerTick(event.getServer());
         FarmAnimalStateSender.onEndServerTick(event.getServer());
         AnimalFarmDebugDataSender.onEndServerTick(event.getServer());
     }
