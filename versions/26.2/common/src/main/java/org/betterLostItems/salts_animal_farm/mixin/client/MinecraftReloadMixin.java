@@ -14,7 +14,10 @@ import java.util.concurrent.CompletableFuture;
 public abstract class MinecraftReloadMixin {
     @Inject(method = "reloadResourcePacks()Ljava/util/concurrent/CompletableFuture;", at = @At("RETURN"))
     private void salts_animal_farm$invalidateCatalogs(CallbackInfoReturnable<CompletableFuture<Void>> cir) {
-        cir.getReturnValue().thenRun(UiMemo::invalidate);
+        cir.getReturnValue().thenRun(() -> {
+            UiMemo.invalidate();
+            org.betterLostItems.salts_animal_farm.client.FarmVisuals.clear();
+        });
     }
     @Inject(method = "setLevel", at = @At("HEAD"))
     private void salts_animal_farm$resetClientState(org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {

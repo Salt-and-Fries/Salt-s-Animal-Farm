@@ -121,7 +121,7 @@ When `enableMod` is `false`:
 - Rain cover behavior does not affect animals.
 - Weighted loot replacement does not affect animals.
 - Empty-hand weight inspection does nothing.
-- Sick state syncing sends empty state data.
+- Appearance syncing clears the client cache.
 - Debug overlay data contains no configured animals.
 - Existing saved Salt's Animal Farm data is not updated while the mod is disabled.
 
@@ -277,11 +277,33 @@ Examples:
 Weight is clamped to the effective minimum and maximum from the current preset or
 custom config.
 
+### Visible weight
+
+The server calculates size from the current weight divided by the effective
+maximum for the world. Changing difficulty or a custom maximum can change a
+size tier without changing the animal's saved weight.
+
+| Percentage of maximum | Added torso width and height | Example with maximum 8 |
+| --- | --- | --- |
+| Below 30% | None | 0–2 |
+| 30% to below 70% | 1 model pixel | 3–5 |
+| 70% to below 100% | 2 model pixels | 6–7 |
+| 100% | 3 model pixels | 8 |
+
+The listed increases are totals, centered on the body. Every enlarged tier
+also adds exactly one pixel of length, half toward the head and half toward
+the tail. This keeps the torso surfaces clear of the leg faces.
+Legs, heads, tails, collision boxes and reach keep their normal sizes. Wings move
+outward on wider chickens. A sick animal has its normal body size.
+
 ### Checking Weight
 
-Players can check an animal's current weight in-game.
+`showWeightOnRightClick` defaults to `false`. Enable **Show Weight on Right-Click**
+to restore the numeric action bar. With the setting off, ordinary right-clicks
+pass through and sneaking with an empty hand shows care details without the
+number. The `/animalfarm inspect` command still shows the full report.
 
-Requirements:
+The optional action bar uses these checks.
 
 - The mod must be enabled.
 - The target must be a configured farm animal.
@@ -406,7 +428,7 @@ candidates are treated as bred for this option.
 
 Sick configured farm animals:
 
-- Are tinted green on the client.
+- Use a matching `_sick.png` skin if the active pack supplies one.
 - Move more slowly.
 - Cannot enter love mode.
 - Cannot mate.
@@ -439,8 +461,8 @@ Default timing:
 | `comfortSpaceRetargetIntervalTicks` | `40` | Minimum delay before an active space task searches for a better target. |
 | `comfortMaxPathChecksPerSearch` | `12` | Maximum pathfinding checks one comfort target search can spend before deferring. |
 | `comfortPathfindingBudgetPerTick` | `64` | Shared comfort pathfinding checks allowed each server tick. |
-| `comfortOutcomeCopyRadius` | `0` | Radius for copying recent direct comfort outcomes from nearby farm animals. `0` disables copying. |
-| `comfortLingerTicks` | `20` | Stored and configurable linger value. Current task completion records success as soon as the condition is reached. |
+| `comfortOutcomeCopyRadius` | `0` | Radius in blocks for copying the same task result from the same animal type. `0` disables copying. |
+| `comfortLingerTicks` | `20` | Kept for config compatibility and read-only in the menu. Animals complete tasks immediately when the condition is met. |
 | `comfortTaskReachTimeoutTicks` | `200` | Time allowed to reach or satisfy a target. |
 | `comfortMaxTaskTicks` | `600` | Configured maximum task duration. |
 | `comfortMoveSpeed` | `1.0` | Movement speed while traveling to comfort targets. |
@@ -483,14 +505,16 @@ failure unless the task condition had already been satisfied.
 
 Successful normal comfort tasks:
 
-- Show happy villager particles.
+- Show small yellow stars using `animal_happy_particles`.
 - Play the animal's ambient sound.
 - Record a successful task.
 - Potentially add weight.
 
 Failed normal comfort tasks:
 
-- Show angry villager particles.
+- Spray two blue drops of sweat every four ticks for one second (five pairs).
+  Each pair starts above the animal, even if it moves. The drops launch in
+  random upward directions, arc back down under gravity and shrink away.
 - Play the animal's hurt sound.
 - Record a failed task.
 - Potentially remove weight.
@@ -717,10 +741,13 @@ If a comfort search reaches its per-search path cap or the shared per-tick
 pathfinding budget, the animal defers the attempt briefly instead of recording a
 comfort failure.
 
-When `comfortOutcomeCopyRadius` is greater than `0`, a normal scheduled comfort
-task can copy a recent direct success or failure from another configured farm
-animal in that radius before doing target search work. Copied outcomes apply the
-same result effects but are not eligible for other animals to copy.
+Animals first check whether their current spot already meets the task requirement.
+If it does, their own success takes priority. With `comfortOutcomeCopyRadius` above
+`0`, a scheduled task can otherwise use the nearest matching animal's latest direct
+success or failure from the past 6,000 ticks. Both animals must be the same entity
+type and the result must be for the same task. Distance is measured in blocks,
+including height. Fences do not block copying. Forced tasks and rain cover skip
+the lookup, and copied results cannot spread to other animals.
 
 ### Special Search Rules
 
@@ -960,16 +987,57 @@ Debug payload limits:
 - Wire safety limit: `128` compact entries.
 - Numeric fields and short identifiers are sent; the client formats six display lines.
 
-## Sick State Sync And Rendering
+## Animal appearance and resource packs
 
-Every `10` ticks, the server reconciles each supported client's `64`-block interest
-area against a weak, sick-only animal index. Healthy herds require no per-player
-entity query. Only changed sickness, recovery, removal, or entity identity is sent.
-Initial and dimension-change packets reset state; subsequent packets are deltas.
-Changes are split into batches of at most `256`, so larger herds are not truncated.
-Disconnect and client-world changes clear entity-id maps. Sick tint remains green.
-Fabric checks channel support before gathering data. Use 0.3 on both sides for
-state/debug synchronization; Forge/NeoForge use protocol version `2`.
+On world join, dimension change or a server config change, the server sends the
+configured entity types after resolving tags. The client builds three cached
+nearest-neighbor texture-coordinate maps for each matching torso. These sample
+the active resource pack directly at the model's pixel grid. All animals using
+the same model share the maps. Reloading packs replaces the baked models and
+refreshes the sick-skin lookup. No per-weight PNGs are needed.
+
+A model with an unconventional layer ID can prepare its maps on first use.
+The join hint includes up to 1,024 type IDs. Larger lists still render through
+the same first-use fallback. The renderer looks for a named `body` or `torso`
+and enlarges the largest solid box and matching coat layers. Mirrored and
+fractional boxes retain their original texture coordinates. Models without
+an identifiable torso stay unchanged.
+
+### Replacing the art
+
+Run `java scripts/AnimalArtTemplates.java` from the project root to export the
+particle sprites and blank sick skins to `output/animal-art/<version>/paint`. Copy only
+finished PNGs into the matching `pack` folder, keeping the same relative paths.
+The generator leaves existing artwork alone.
+
+Place custom PNGs under `assets/salts_animal_farm/textures/` in a resource pack.
+Use the original skin's layout for each full sick replacement. Missing sick art
+keeps the active skin with no color tint. The six default species support sick
+skins, including variants with distinct textures. For example, a cow skin at
+`minecraft:textures/entity/cow/cow.png` uses `entity/cow/cow_sick.png`.
+A temperate calf on 26.x uses `entity/cow/cow_temperate_baby_sick.png`.
+Ordinary sheep wool, saddles and other separate equipment layers still render.
+
+| Particle | PNG path relative to the textures folder | Default sprite |
+| --- | --- | --- |
+| Happy | `particle/salts_animal_farm/animal_happy_particles.png` | Yellow star |
+| Sad | `particle/salts_animal_farm/animal_sad_particles.png` | Blue teardrop |
+
+Each PNG is one transparent 8×8 sprite, the same dimensions as the vanilla
+happy villager sprite. Stars keep the vanilla size variation. Teardrops
+start between 0.1 and 0.2 blocks wide and shrink at the end of their flight.
+Draw the rounded end of the teardrop at the bottom of the PNG. That edge
+rotates to lead the drop along its flight path.
+Edit the [shared particle PNGs](shared/assets/salts_animal_farm/textures/particle/salts_animal_farm)
+once for all versions and loaders. This leaves ordinary villagers unchanged.
+
+### Synchronization
+
+Every 10 ticks the server queries the world's spatial index within 64 blocks
+of each supported player. It sends changed size tiers, sickness and removals in
+batches of up to 256 entries. Disconnect and world changes clear client entity
+IDs. Use matching builds on the client and server. Forge and NeoForge use
+protocol version `3`.
 
 ## Commands
 
@@ -1004,7 +1072,7 @@ client, such as when the client does not have the mod installed.
 
 Sneak and right-click a configured animal with an empty main hand, or look at one
 within 8 blocks and run `/animalfarm inspect`. Neither requires operator permission.
-The chat report shows weight, current/last task, the recorded result and any failure
+The command always includes weight. Both reports show the current or last task, the recorded result and any failure
 reason, care requirements, and recent fear/rain exposure. It reads existing animal
 state without running another environment or pathfinding search. The last task is
 historical information, rather than a complete survey of the pen's current needs.
@@ -1255,6 +1323,7 @@ Default values:
   "sickMovementSpeedMultiplier": 0.7,
   "allowNonBredAnimalsToBecomeSick": false,
   "onlyBredAnimalsUseWeightAndComfort": false,
+  "showWeightOnRightClick": false,
   "enableRainBehavior": false,
   "comfortTaskAverageDelayTicks": 4000,
   "comfortTaskDelayJitterTicks": 2000,
@@ -1303,6 +1372,7 @@ Config values are sanitized on load and save.
 | `loseWeightWhenWitnessingAnimalDeath` | `null` falls back to default. |
 | `sickMovementSpeedMultiplier` | At least `0.05`; `null` falls back to default. |
 | `allowNonBredAnimalsToBecomeSick` | `null` falls back to default. |
+| `showWeightOnRightClick` | Defaults to `false`. |
 | `onlyBredAnimalsUseWeightAndComfort` | `null` falls back to default. |
 | `enableRainBehavior` | `null` falls back to default. |
 | `comfortTaskAverageDelayTicks` | At least `200`. |
@@ -1370,12 +1440,12 @@ The mod registers clientbound custom payloads for:
 - Opening the config screen.
 - Toggling debug farm data rendering.
 - Sending per-animal debug lines.
-- Sending per-animal sick state.
+- Sending the configured species and per-animal size and sickness changes.
 
 Forge/NeoForge protocol version:
 
 ```text
-2
+3
 ```
 
 Payload ids:
@@ -1383,13 +1453,13 @@ Payload ids:
 - `salts_animal_farm:open_config_screen`
 - `salts_animal_farm:render_debug_farm_data`
 - `salts_animal_farm:farm_debug_data_v2`
-- `salts_animal_farm:farm_animal_state_v2`
+- `salts_animal_farm:farm_animal_state_v3`
 
 ## Rendering Changes
 
 Client rendering changes include:
 
-- Sick configured farm animals are tinted green.
+- Farm animals use the matching size tier and optional sick skin.
 - When the debug overlay is enabled, normal name tag rendering for debugged
   farm animals is replaced with stacked debug lines.
 - The config screen uses entity and item previews where available.
@@ -1421,14 +1491,14 @@ Common mixin behavior:
 - `LivingEntitySoundAccessor`
   - Allows comfort failure feedback to use the animal's hurt sound.
 - Client renderer mixins
-  - Apply sick tint.
+  - Select sick skins and render cached torso sizes.
   - Render stacked debug labels.
   - Expose entity renderers for config-screen previews on newer targets.
 
 Loader event behavior:
 
 - Registers commands.
-- Sends sick state data every `10` ticks.
+- Checks for appearance changes every `10` ticks.
 - Sends debug data for players who enabled the overlay.
 - Clears state when players disconnect.
 - Handles player damage fear.
@@ -1538,7 +1608,7 @@ this cosmetic limit. This setting is available in JSON and as Feedback Budget Pe
 | F07 | Clamp once in the normal AI path; cache parsed presets/custom effective values. |
 | F08 | One per-animal/tick nearest-visible threat snapshot, shared by comfort and fleeing. |
 | F09 | Cached footprint/danger/config-aware rain policy, with node-specific exposure tests. |
-| F10 | Sick-only index, change packets, lifecycle resets, and complete batched interests. |
+| F10 | Spatial queries, appearance changes, lifecycle resets and batched updates. |
 | F11 | Early Fabric capability checks; bounded legacy debug construction and abortable existence queries. |
 | F12 | Compact debug fields, 4 Hz sampling, unchanged-entry component reuse. |
 | F13 | Volatile render-state flags/immutable line lists replace weak render maps; nearest-64 label budget and distance detail. |

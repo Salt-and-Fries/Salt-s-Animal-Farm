@@ -33,6 +33,14 @@ public final class SaltsAnimalFarmConfigLists {
         return refreshIfNeeded().farm().matches(entity);
     }
 
+    public static List<String> configuredTypes() {
+        if (!Salts_animal_farm.CONFIG.modEnabled()) return List.of();
+        EntityTypeMatcher matcher = refreshIfNeeded().farm();
+        return BuiltInRegistries.ENTITY_TYPE.stream().filter(matcher::matchesType)
+                .map(type -> EntityType.getKey(type).toString()).filter(id -> id.length() <= 256)
+                .limit(org.betterLostItems.salts_animal_farm.network.FarmAnimalStatePayload.MAX_TYPES).toList();
+    }
+
     public static boolean isManagedFarmAnimal(Animal animal) {
         if (!isFarmAnimal(animal)) {
             return false;
@@ -102,12 +110,16 @@ public final class SaltsAnimalFarmConfigLists {
         }
 
         private boolean matches(Entity entity) {
-            if (direct.computeIfAbsent(entity.getType(), type -> ids.contains(EntityType.getKey(type)))) {
+            return matchesType(entity.getType());
+        }
+
+        private boolean matchesType(EntityType<?> candidate) {
+            if (direct.computeIfAbsent(candidate, type -> ids.contains(EntityType.getKey(type)))) {
                 return true;
             }
 
             for (TagKey<EntityType<?>> tag : tags) {
-                if (entity.getType().builtInRegistryHolder().is(tag)) {
+                if (candidate.builtInRegistryHolder().is(tag)) {
                     return true;
                 }
             }

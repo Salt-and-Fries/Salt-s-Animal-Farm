@@ -1,5 +1,6 @@
 package org.betterLostItems.salts_animal_farm.entity;
 
+import org.betterLostItems.salts_animal_farm.FarmParticles;
 import org.betterLostItems.salts_animal_farm.config.ConfigPersistence;
 import org.betterLostItems.salts_animal_farm.debug.AnimalFarmDebugDataSender;
 
@@ -10,6 +11,7 @@ import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.Vec3;
 import org.betterLostItems.salts_animal_farm.Salts_animal_farm;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -19,6 +21,7 @@ public final class FarmWorkScheduler {
     private static final Map<MinecraftServer, FarmWorkScheduler> SERVERS = new WeakHashMap<>();
     private final ArrayDeque<Work> normal = new ArrayDeque<>();
     private final ArrayDeque<Work> urgent = new ArrayDeque<>();
+    private final ArrayDeque<SweatSpray> sprays = new ArrayDeque<>();
     private int tick = Integer.MIN_VALUE;
     private int paths;
     private int urgentPaths;
@@ -99,6 +102,48 @@ public final class FarmWorkScheduler {
         scheduler.peakPaths = Math.max(scheduler.peakPaths, scheduler.paths);
         scheduler.peakUrgentPaths = Math.max(scheduler.peakUrgentPaths, scheduler.urgentPaths);
         scheduler.maxSliceNanos = Math.max(scheduler.maxSliceNanos, System.nanoTime() - started);
+        scheduler.tickSprays();
+    }
+
+    // All sprays share the same interval, so their next emissions stay in FIFO order.
+    private static final class SweatSpray {
+        private static final int INTERVAL = 4;
+        private static final int PAIRS = 5;
+        private final WeakReference<Animal> owner;
+        private int nextTick;
+        private int remaining = PAIRS - 1;
+
+        private SweatSpray(Animal animal, int now) {
+            owner = new WeakReference<>(animal);
+            nextTick = now + INTERVAL;
+        }
+
+        private static void emit(ServerLevel level, Animal animal) {
+            level.sendParticles(FarmParticles.SAD, animal.getX(), animal.getY() + animal.getBbHeight() + 0.12,
+                    animal.getZ(), 2, 0.0, 0.035, 0.0, 0.0);
+        }
+    }
+
+    public static void startSweat(Animal animal) {
+        if (!(animal.level() instanceof ServerLevel level)) return;
+        MinecraftServer server = level.getServer();
+        FarmWorkScheduler scheduler = SERVERS.computeIfAbsent(server, ignored -> new FarmWorkScheduler());
+        SweatSpray.emit(level, animal);
+        scheduler.sprays.addLast(new SweatSpray(animal, server.getTickCount()));
+    }
+
+    private void tickSprays() {
+        while (!sprays.isEmpty() && tick - sprays.peekFirst().nextTick >= 0) {
+            SweatSpray spray = sprays.removeFirst();
+            Animal animal = spray.owner.get();
+            if (animal == null || !animal.isAlive() || !(animal.level() instanceof ServerLevel level)
+                    || !SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal)) continue;
+            if (FarmFeedbackLimiter.allow(animal)) SweatSpray.emit(level, animal);
+            if (--spray.remaining > 0) {
+                spray.nextTick = tick + SweatSpray.INTERVAL;
+                sprays.addLast(spray);
+            }
+        }
     }
 
     public static String statistics(MinecraftServer server) {
@@ -122,8 +167,8 @@ public final class FarmWorkScheduler {
     }
 
     public static final class Navigation implements Work {
-        private final java.lang.ref.WeakReference<Animal> owner;
-        private final java.lang.ref.WeakReference<net.minecraft.world.level.Level> level;
+        private final WeakReference<Animal> owner;
+        private final WeakReference<net.minecraft.world.level.Level> level;
         private final Object configGeneration;
         private final Vec3 destination;
         private final double speed;
@@ -131,8 +176,8 @@ public final class FarmWorkScheduler {
         private boolean complete;
 
         private Navigation(Animal animal, Vec3 destination, double speed, boolean emergency) {
-            owner = new java.lang.ref.WeakReference<>(animal);
-            level = new java.lang.ref.WeakReference<>(animal.level());
+            owner = new WeakReference<>(animal);
+            level = new WeakReference<>(animal.level());
             configGeneration = Salts_animal_farm.CONFIG;
             this.destination = destination;
             this.speed = speed;

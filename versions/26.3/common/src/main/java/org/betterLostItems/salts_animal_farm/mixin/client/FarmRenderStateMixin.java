@@ -8,10 +8,10 @@ import java.util.List;
 
 @Mixin(EntityRenderState.class)
 public abstract class FarmRenderStateMixin implements FarmRenderData {
-    @Unique private volatile boolean salts_animal_farm$sick;
+    @Unique private int salts_animal_farm$flags;
+    public int salts_animal_farm$appearance() { return salts_animal_farm$flags; }
+    public void salts_animal_farm$setAppearance(int flags) { salts_animal_farm$flags = flags; }
     @Unique private volatile List<Component> salts_animal_farm$lines = List.of();
-    public void salts_animal_farm$setSick(boolean sick) { salts_animal_farm$sick = sick; }
-    public boolean salts_animal_farm$isSick() { return salts_animal_farm$sick; }
     public void salts_animal_farm$setLines(List<Component> lines) { salts_animal_farm$lines = lines; }
     public List<Component> salts_animal_farm$getLines() { return salts_animal_farm$lines; }
 }

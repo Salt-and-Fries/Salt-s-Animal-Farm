@@ -1,5 +1,9 @@
 package org.betterLostItems.salts_animal_farm.fabric;
 
+import org.betterLostItems.salts_animal_farm.FarmParticles;
+import net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry;
+import org.betterLostItems.salts_animal_farm.client.FarmTeardropProvider;
+import net.minecraft.client.particle.SuspendedTownParticle;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import org.betterLostItems.salts_animal_farm.client.AnimalFarmClientDebug;
@@ -12,6 +16,8 @@ import org.betterLostItems.salts_animal_farm.network.RenderDebugFarmDataPayload;
 public final class SaltsAnimalFarmFabricClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
+        ParticleFactoryRegistry.getInstance().register(FarmParticles.HAPPY, SuspendedTownParticle.HappyVillagerProvider::new);
+        ParticleFactoryRegistry.getInstance().register(FarmParticles.SAD, FarmTeardropProvider::new);
         ClientPlayNetworking.registerGlobalReceiver(OpenConfigScreenPayload.ID, (client, handler, buffer, responseSender) -> {
             OpenConfigScreenPayload.decode(buffer);
             client.execute(AnimalFarmClientScreens::openConfigScreen);

@@ -9,29 +9,48 @@ import org.betterLostItems.salts_animal_farm.api.WeightedFarmAnimal;
 public final class FarmAnimalInspection {
     private FarmAnimalInspection() { }
 
-    public static String requirement(String task) {
-        return switch (task) {
-            case "shade" -> "Needs a reachable dry spot under cover.";
-            case "sunlight", "stars" -> "Needs a reachable dry spot with open sky.";
-            case "water" -> "Needs a reachable dry standing spot beside water.";
-            case "space" -> "Needs a clear 3x3 area with room away from other mobs.";
-            case "friend" -> "Needs another animal of the same entity type nearby.";
-            case "light" -> "Needs block light of at least 10 above a reachable standing spot.";
-            case "nap" -> "Needs a reachable standing spot on a configured soft block.";
-            case "cover" -> "Needs reachable shelter that covers its whole body from rain.";
-            default -> "No comfort task recorded yet. Animals try different needs over time.";
+    private static boolean recorded(String value) {
+        return value != null && !value.isBlank() && !"null".equalsIgnoreCase(value);
+    }
+
+    public static String lastTaskSummary(String task, String result) {
+        if (!recorded(task)) return "No previous comfort task recorded.";
+        return "Last task: " + task + (recorded(result) ? " | " + result : "");
+    }
+
+    public static String careHint(String current, String last) {
+        boolean active = recorded(current);
+        String task = active ? current : last;
+        if (!recorded(task)) return "";
+        String requirement = switch (task) {
+            case "shade" -> "a dry spot under cover";
+            case "sunlight", "stars" -> "a dry spot with open sky";
+            case "water" -> "a dry standing spot beside water";
+            case "space" -> "a clear 3x3 area away from other mobs";
+            case "friend" -> "another animal of the same species nearby";
+            case "light" -> "block light of at least 10 above a standing spot";
+            case "nap" -> "a soft block the animal can stand on";
+            case "cover" -> "shelter that keeps the animal's whole body dry";
+            default -> "";
         };
+        if (requirement.isEmpty()) return "";
+        return (active ? "This task needs " : "The last task needed ") + requirement + ".";
     }
 
     public static void show(ServerPlayer player, Animal animal) {
+        show(player, animal, true);
+    }
+
+    public static void show(ServerPlayer player, Animal animal, boolean includeWeight) {
         WeightedFarmAnimal data = (WeightedFarmAnimal) animal;
         String current = data.salts_animal_farm$getCurrentComfortTask();
         String last = data.salts_animal_farm$getLastComfortTask();
-        boolean active = current != null && !current.isBlank();
-        player.sendSystemMessage(Component.literal(animal.getType().toShortString() + " | Weight: " + data.salts_animal_farm$getWeight()
-                + " | Current task: " + (active ? current : "none")));
-        player.sendSystemMessage(Component.literal("Last task: " + last + " | " + data.salts_animal_farm$getLastComfortTaskResult()));
-        player.sendSystemMessage(Component.literal(requirement(active ? current : last)));
+        player.sendSystemMessage(Component.empty().append(animal.getDisplayName())
+                .append((includeWeight ? " | Weight: " + data.salts_animal_farm$getWeight() : "")
+                        + " | Current task: " + (recorded(current) ? current : "none")));
+        player.sendSystemMessage(Component.literal(lastTaskSummary(last, data.salts_animal_farm$getLastComfortTaskResult())));
+        String hint = careHint(current, last);
+        if (!hint.isEmpty()) player.sendSystemMessage(Component.literal(hint));
         if (data.salts_animal_farm$getFranticTicks() > 0 || data.salts_animal_farm$getScareCooldownTicks() > 0)
             player.sendSystemMessage(Component.literal("Recently frightened or hurt. Check for scary mobs and player damage."));
         if (data.salts_animal_farm$getRainExposureTicks() > 0)

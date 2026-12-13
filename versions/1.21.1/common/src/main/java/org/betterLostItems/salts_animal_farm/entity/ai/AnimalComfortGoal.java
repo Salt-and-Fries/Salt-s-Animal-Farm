@@ -6,7 +6,7 @@ import org.betterLostItems.salts_animal_farm.entity.FarmWorkScheduler;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.particles.ParticleTypes;
+import org.betterLostItems.salts_animal_farm.FarmParticles;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.FluidTags;
@@ -134,11 +134,11 @@ public class AnimalComfortGoal extends Goal {
             activeTask = task;
             targetFriend = null;
             weightedAnimal.salts_animal_farm$setCurrentComfortTask(task.taskName());
-            if (!forced && task != ComfortTask.COVER && copyRecentComfortOutcome(task)) return false;
             if (isCompletionSpot(task, animal.blockPosition())) {
                 targetPos = animal.blockPosition().immutable();
                 return true;
             }
+            if (!forced && task != ComfortTask.COVER && copyRecentComfortOutcome(task)) return false;
         }
         activeTask = task;
         targetPos = findTarget(task);
@@ -964,7 +964,7 @@ public class AnimalComfortGoal extends Goal {
             return false;
         }
 
-        FarmAnimalComfortResultCache.Entry source = FarmAnimalComfortResultCache.findRecentDirectResultToCopy(animal, radius);
+        FarmAnimalComfortResultCache.Entry source = FarmAnimalComfortResultCache.findRecentDirectResultToCopy(animal, task.taskName(), radius);
         if (source == null) {
             return false;
         }
@@ -1052,7 +1052,7 @@ public class AnimalComfortGoal extends Goal {
         if (!FarmFeedbackLimiter.allow(animal)) return;
         if (animal.level() instanceof ServerLevel level) {
             level.sendParticles(
-                    ParticleTypes.HAPPY_VILLAGER,
+                    FarmParticles.HAPPY,
                     animal.getX(),
                     animal.getY() + animal.getBbHeight() + 0.25D,
                     animal.getZ(),
@@ -1069,19 +1069,7 @@ public class AnimalComfortGoal extends Goal {
 
     private void playTaskFailureFeedback() {
         if (!FarmFeedbackLimiter.allow(animal)) return;
-        if (animal.level() instanceof ServerLevel level) {
-            level.sendParticles(
-                    ParticleTypes.ANGRY_VILLAGER,
-                    animal.getX(),
-                    animal.getY() + animal.getBbHeight() + 0.25D,
-                    animal.getZ(),
-                    6,
-                    0.25D,
-                    0.2D,
-                    0.25D,
-                    0.01D
-            );
-        }
+        FarmWorkScheduler.startSweat(animal);
 
         animal.makeSound(((LivingEntitySoundAccessor) animal).salts_animal_farm$getHurtSound(animal.damageSources().generic()));
     }

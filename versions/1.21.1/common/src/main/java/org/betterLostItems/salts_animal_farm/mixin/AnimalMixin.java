@@ -13,7 +13,6 @@ import org.betterLostItems.salts_animal_farm.Salts_animal_farm;
 import org.betterLostItems.salts_animal_farm.api.WeightedFarmAnimal;
 import org.betterLostItems.salts_animal_farm.config.SaltsAnimalFarmConfig;
 import org.betterLostItems.salts_animal_farm.entity.AnimalWeatherComfort;
-import org.betterLostItems.salts_animal_farm.entity.FarmAnimalStateSender;
 import org.betterLostItems.salts_animal_farm.entity.SaltsAnimalFarmConfigLists;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -376,7 +375,6 @@ public abstract class AnimalMixin implements WeightedFarmAnimal {
 
     @Unique
     private void salts_animal_farm$updateSickMovementSpeed(Animal animal, boolean sick) {
-        FarmAnimalStateSender.track(animal, sick);
         if (!sick && !salts_animal_farm$hadSickModifier) return;
         AttributeInstance movementSpeed = animal.getAttribute(Attributes.MOVEMENT_SPEED);
 

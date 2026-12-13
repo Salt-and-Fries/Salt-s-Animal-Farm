@@ -206,6 +206,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         section(rows, "General");
         rows.add(new PresetRow("Preset", "Controls difficulty-tuned values. Dynamic follows the current world difficulty; Custom unlocks preset-controlled fields.", selectedPreset));
         bool(rows, "Enable Mod", "Master switch for animal goals, weighted loot, fear, rain behavior, debug labels, and commands.", () -> values.enableMod, value -> values.enableMod = value);
+        bool(rows, "Show Weight on Right-Click", "Show weight with an empty hand. Sneak for care details.", () -> values.showWeightOnRightClick, value -> values.showWeightOnRightClick = value);
         bool(rows, "Enable Rain Behavior", "Farm animals seek cover, track rain exposure, and avoid exposed rain paths while sheltered.", () -> values.enableRainBehavior, value -> values.enableRainBehavior = value);
         intRow(rows, "Minimum Weight", presetDescription("Lowest clamped weight value an animal can have.", customPreset), () -> customPreset ? values.minimumWeight : effectiveValues.minimumWeight(), value -> values.minimumWeight = value, () -> customPreset);
         intRow(rows, "Maximum Weight", presetDescription("Highest clamped weight value an animal can reach.", customPreset), () -> customPreset ? values.maximumWeight : effectiveValues.maximumWeight(), value -> values.maximumWeight = value, () -> customPreset);
@@ -224,7 +225,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         section(rows, "Comfort Timing");
         intRow(rows, "Average Task Delay Ticks", "Average delay between comfort task attempts. Twenty ticks is about one second.", () -> values.comfortTaskAverageDelayTicks, value -> values.comfortTaskAverageDelayTicks = value);
         intRow(rows, "Delay Jitter Ticks", "Random timing spread so animals do not all act on the same tick.", () -> values.comfortTaskDelayJitterTicks, value -> values.comfortTaskDelayJitterTicks = value);
-        intRow(rows, "Linger Ticks", "How long an animal remains at a completed comfort condition before it counts as stable.", () -> values.comfortLingerTicks, value -> values.comfortLingerTicks = value);
+        intRow(rows, "Linger Ticks", "Inactive. Comfort tasks finish as soon as the animal meets the requirement.", () -> values.comfortLingerTicks, value -> values.comfortLingerTicks = value, () -> false);
         intRow(rows, "Task Reach Timeout Ticks", "How long an animal has to reach or satisfy a comfort target before the attempt fails.", () -> values.comfortTaskReachTimeoutTicks, value -> values.comfortTaskReachTimeoutTicks = value);
         intRow(rows, "Maximum Task Ticks", "Absolute safety cap for any comfort task attempt.", () -> values.comfortMaxTaskTicks, value -> values.comfortMaxTaskTicks = value);
         doubleRow(rows, "Comfort Move Speed", "Movement speed used while traveling toward comfort task targets.", () -> values.comfortMoveSpeed, value -> values.comfortMoveSpeed = value);
@@ -236,7 +237,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         intRow(rows, "Space Retarget Ticks", "Minimum delay before an active space task searches for a better target.", () -> values.comfortSpaceRetargetIntervalTicks, value -> values.comfortSpaceRetargetIntervalTicks = value);
         intRow(rows, "Max Path Checks Per Search", "Maximum comfort pathfinding checks one target search can spend before deferring.", () -> values.comfortMaxPathChecksPerSearch, value -> values.comfortMaxPathChecksPerSearch = value);
         intRow(rows, "Pathfinding Budget Per Tick", "Shared comfort pathfinding checks allowed each server tick.", () -> values.comfortPathfindingBudgetPerTick, value -> values.comfortPathfindingBudgetPerTick = value);
-        intRow(rows, "Outcome Copy Radius", "Radius for copying recent direct comfort outcomes from nearby farm animals. Set to 0 to disable.", () -> values.comfortOutcomeCopyRadius, value -> values.comfortOutcomeCopyRadius = value);
+        intRow(rows, "Outcome Copy Radius", "Copy a nearby animal's success or failure only for the same species and task. Set to 0 to disable.", () -> values.comfortOutcomeCopyRadius, value -> values.comfortOutcomeCopyRadius = value);
 
         section(rows, "Hostile Avoidance");
         intRow(rows, "Hostile Scare Radius", "Distance used to find scary mobs around farm animals.", () -> values.hostileScareRadius, value -> values.hostileScareRadius = value);
@@ -1738,6 +1739,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         private boolean allowNonBredAnimalsToBecomeSick;
         private boolean onlyBredAnimalsUseWeightAndComfort;
         private boolean enableRainBehavior;
+        private boolean showWeightOnRightClick;
         private int comfortTaskAverageDelayTicks;
         private int comfortTaskDelayJitterTicks;
         private int comfortSearchRadius;
@@ -1786,6 +1788,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
             allowNonBredAnimalsToBecomeSick = config.nonBredAnimalsCanBecomeSick();
             onlyBredAnimalsUseWeightAndComfort = config.bredAnimalsOnlyUseWeightAndComfort();
             enableRainBehavior = config.rainBehaviorEnabled();
+            showWeightOnRightClick = config.showWeightOnRightClick();
             comfortTaskAverageDelayTicks = config.comfortTaskAverageDelayTicks();
             comfortTaskDelayJitterTicks = config.comfortTaskDelayJitterTicks();
             comfortSearchRadius = config.comfortSearchRadius();
@@ -1830,6 +1833,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
                     allowNonBredAnimalsToBecomeSick,
                     onlyBredAnimalsUseWeightAndComfort,
                     enableRainBehavior,
+                    showWeightOnRightClick,
                     comfortTaskAverageDelayTicks,
                     comfortTaskDelayJitterTicks,
                     comfortSearchRadius,

@@ -1,5 +1,8 @@
 package org.betterLostItems.salts_animal_farm.fabric;
 
+import org.betterLostItems.salts_animal_farm.FarmParticles;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
@@ -25,6 +28,8 @@ import org.betterLostItems.salts_animal_farm.platform.SaltsAnimalFarmPlatform;
 public final class SaltsAnimalFarmFabric implements ModInitializer {
     @Override
     public void onInitialize() {
+        Registry.register(BuiltInRegistries.PARTICLE_TYPE, Salts_animal_farm.id(FarmParticles.HAPPY_ID), FarmParticles.HAPPY);
+        Registry.register(BuiltInRegistries.PARTICLE_TYPE, Salts_animal_farm.id(FarmParticles.SAD_ID), FarmParticles.SAD);
         SaltsAnimalFarmPlatform.setClientboundPacketSender((player, payload) -> {
             if (payload instanceof OpenConfigScreenPayload openConfigScreenPayload) {
                 return send(player, OpenConfigScreenPayload.ID, buffer(openConfigScreenPayload));

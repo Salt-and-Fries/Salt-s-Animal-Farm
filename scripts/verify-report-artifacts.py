@@ -28,6 +28,13 @@ for game in sorted((ROOT / "versions").iterdir()):
             assert owner.encode() in hook and method.encode() in hook, (jars[0], owner, method)
             assert b"onDisconnect" not in jar.read(PACKAGE + "mixin/client/ClientTagsMixin.class"), jars[0]
             assert PACKAGE + "entity/FarmAnimalInspection.class" in jar.namelist(), jars[0]
+            assert PACKAGE + "client/FarmTeardropProvider.class" in jar.namelist(), jars[0]
+            for mood in ("happy", "sad"):
+                name = f"animal_{mood}_particles"
+                path = f"assets/salts_animal_farm/textures/particle/salts_animal_farm/{name}.png"
+                assert jar.read(path) == (ROOT / "shared" / path).read_bytes(), (jars[0], path)
+                particle = json.loads(jar.read(f"assets/salts_animal_farm/particles/{name}.json"))
+                assert particle["textures"] == [f"salts_animal_farm:{name}"], (jars[0], name)
             if loader == "fabric":
                 metadata = json.loads(jar.read("fabric.mod.json"))
                 assert metadata["version"] == VERSION, jars[0]

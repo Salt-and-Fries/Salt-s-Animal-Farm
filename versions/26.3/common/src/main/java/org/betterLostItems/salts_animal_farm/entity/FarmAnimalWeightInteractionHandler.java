@@ -18,6 +18,7 @@ public final class FarmAnimalWeightInteractionHandler {
 
     public static InteractionResult interact(Player player, Level level, InteractionHand hand, Entity entity) {
         if (!Salts_animal_farm.CONFIG.modEnabled()
+                || (!player.isShiftKeyDown() && !Salts_animal_farm.CONFIG.showWeightOnRightClick())
                 || hand != InteractionHand.MAIN_HAND
                 || !player.getItemInHand(hand).isEmpty()
                 || player.isSpectator()
@@ -32,7 +33,7 @@ public final class FarmAnimalWeightInteractionHandler {
         }
 
         if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer) {
-            if (player.isShiftKeyDown()) FarmAnimalInspection.show(serverPlayer, animal);
+            if (player.isShiftKeyDown()) FarmAnimalInspection.show(serverPlayer, animal, Salts_animal_farm.CONFIG.showWeightOnRightClick());
             else showWeightActionBar(serverPlayer, weightedAnimal.salts_animal_farm$getWeight());
         }
 

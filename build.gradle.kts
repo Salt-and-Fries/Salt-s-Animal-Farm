@@ -14,21 +14,12 @@ allprojects {
     }
 }
 
+// All loader builds use the same editable particle artwork.
 subprojects {
-    if (path == ":1.20.1:forge") {
-        tasks.withType<org.gradle.api.tasks.compile.JavaCompile>().configureEach {
-            doLast {
-                val packMetadata = destinationDirectory.file("pack.mcmeta").get().asFile
-                packMetadata.writeText(
-                    """
-                    {
-                      "pack": {
-                        "description": "Salt's Animal Farm resources",
-                        "pack_format": 15
-                      }
-                    }
-                    """.trimIndent()
-                )
+    if (name in listOf("fabric", "forge", "neoforge")) {
+        pluginManager.withPlugin("java") {
+            extensions.getByType<SourceSetContainer>().named("main") {
+                resources.srcDir(rootProject.file("shared"))
             }
         }
     }

@@ -2,9 +2,13 @@ import io.netty.buffer.Unpooled;
 import net.minecraft.network.FriendlyByteBuf;
 import org.betterLostItems.salts_animal_farm.Salts_animal_farm;
 import org.betterLostItems.salts_animal_farm.config.SaltsAnimalFarmConfig;
+import org.betterLostItems.salts_animal_farm.entity.FarmAnimalComfortResultCache;
+import org.betterLostItems.salts_animal_farm.entity.FarmAnimalInspection;
 import org.betterLostItems.salts_animal_farm.entity.FarmWorkScheduler;
+import org.betterLostItems.salts_animal_farm.entity.ai.AnimalComfortGoal.ComfortTask;
 import org.betterLostItems.salts_animal_farm.entity.ai.PerimeterCursor;
 import org.betterLostItems.salts_animal_farm.entity.ai.RankedBatch;
+import org.betterLostItems.salts_animal_farm.client.FarmBox;
 import org.betterLostItems.salts_animal_farm.network.FarmAnimalStatePayload;
 import org.betterLostItems.salts_animal_farm.network.FarmDebugDataPayload;
 import org.betterLostItems.salts_animal_farm.client.AnimalFarmClientDebug;
@@ -24,11 +28,78 @@ public final class OptimizationRegression {
         perimeterOrder();
         exactRankedRefills();
         configBoundsAndCache();
+        comfortResultsAndInspection();
         boundedWorkAndRotation();
         occupancyEquivalenceAndResume();
         persistenceFlush();
         packetRoundTrips();
+        weightVisuals();
         System.out.println("SAF_OPTIMIZATION_REGRESSION_PASS assertions=" + assertions);
+    }
+
+    private static void weightVisuals() throws Exception {
+        check(!SaltsAnimalFarmConfig.DEFAULT.showWeightOnRightClick(), "Right-click weight should be opt-in");
+        check(with(Map.of("showWeightOnRightClick", true)).showWeightOnRightClick(), "Right-click opt-in lost");
+        for (int max = 1; max <= 64; max++) {
+            for (int weight = 0; weight <= max; weight++) {
+                int percent = 100 * weight / max;
+                int expected = weight == 0 ? FarmAnimalStatePayload.Entry.SICK :
+                        percent == 100 ? 3 : percent >= 70 ? 2 : percent >= 30 ? 1 : 0;
+                check(FarmAnimalStatePayload.Entry.visualFor(weight, max) == expected, "Wrong server tier");
+            }
+        }
+        var initial = new FarmAnimalStatePayload(true, List.of(), List.of("minecraft:cow", "example:alpaca"));
+        check(initial.equals(roundTrip(FarmAnimalStatePayload.class, initial)), "Farm roster lost on reset");
+        for (int visual : new int[]{4, 1, 2, 3, 0}) {
+            var packet = new FarmAnimalStatePayload(false, List.of(new FarmAnimalStatePayload.Entry(42, visual)));
+            var decoded = (FarmAnimalStatePayload) roundTrip(FarmAnimalStatePayload.class, packet);
+            AnimalFarmClientDebug.setEntitySickStates(decoded);
+            check(AnimalFarmClientDebug.visual(42) == visual, "Client lost visual delta");
+            check(AnimalFarmClientDebug.isEntitySick(42) == (visual == 4), "Growth mistaken for sickness");
+        }
+        for (int tier = 0; tier <= 3; tier++) {
+            int length = tier == 0 ? 0 : 1;
+            check(FarmBox.growth(tier, true).equals(new FarmBox.Growth(tier, length, tier)), "Rotated body length");
+            check(FarmBox.growth(tier, false).equals(new FarmBox.Growth(tier, tier, length)), "Upright body length");
+        }
+        for (int size = 1; size <= 18; size++) {
+            for (int extra = 0; extra <= 3; extra++) {
+                int next = 0;
+                for (var run : FarmBox.runs(size, extra)) {
+                    check(run.start() == next, "Gap in nearest-neighbor mapping");
+                    for (; next < run.end(); next++) {
+                        int source = (int) Math.floor((next + .5) * size / (size + extra));
+                        check(run.source() + next - run.start() == source, "Wrong source texel");
+                    }
+                }
+                check(next == size + extra, "Incomplete torso face");
+            }
+        }
+    }
+
+    private static void comfortResultsAndInspection() {
+        for (boolean success : new boolean[]{true, false}) {
+            var water = new FarmAnimalComfortResultCache.Entry(new UUID(0, 1), 1, "overworld", 42, "water", success);
+            check(water.matches("water", 25, 5), "A matching result on the radius boundary was excluded");
+            check(!water.matches("shade", 1, 5), "An unrelated task supplied the result");
+            check(!water.matches("water", 32, 5), "A diagonal neighbor outside the radius supplied the result");
+            check(!water.matches("water", 0, 0), "Disabled copying allowed an overlapping animal");
+        }
+        for (String empty : new String[]{null, "", " ", "Null"}) {
+            check(FarmAnimalInspection.careHint("", empty).isEmpty(), "An animal with no history received a hint");
+            check(FarmAnimalInspection.lastTaskSummary(empty, empty).equals("No previous comfort task recorded."),
+                    "An empty task leaked a saved placeholder");
+            check(FarmAnimalInspection.lastTaskSummary("water", empty).equals("Last task: water"),
+                    "An empty result leaked a saved placeholder");
+        }
+        check(FarmAnimalInspection.lastTaskSummary("water", "Failed: timed out").contains("timed out"),
+                "Inspection lost the reason for a failure");
+        check(FarmAnimalInspection.careHint("nap", "water").contains("soft block"), "History overrode the active task");
+        check(FarmAnimalInspection.careHint("", "water").startsWith("The last task needed "),
+                "An idle animal's history looked like a current need");
+        for (ComfortTask task : ComfortTask.values()) {
+            check(!FarmAnimalInspection.careHint(task.taskName(), "").isBlank(), "Missing care hint for " + task);
+        }
     }
 
     private static void perimeterOrder() {

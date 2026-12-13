@@ -10,7 +10,7 @@ import java.util.Map;
 
 public final class AnimalFarmClientDebug {
     private static final Map<Integer, List<Component>> ENTITY_DEBUG_LINES = new HashMap<>();
-    private static final Map<Integer, Boolean> ENTITY_SICK_STATES = new HashMap<>();
+    private static final Map<Integer, Integer> ENTITY_VISUALS = new HashMap<>();
     private static final Map<Integer, FarmDebugDataPayload.Entry> DEBUG_REVISIONS = new HashMap<>();
     private static final Map<Integer, List<Component>> BRIEF_LINES = new HashMap<>();
     private static boolean renderDebugFarmData;
@@ -19,10 +19,10 @@ public final class AnimalFarmClientDebug {
     }
 
     public static void reset() {
-        ENTITY_SICK_STATES.clear(); ENTITY_DEBUG_LINES.clear(); DEBUG_REVISIONS.clear(); BRIEF_LINES.clear();
+        ENTITY_VISUALS.clear(); ENTITY_DEBUG_LINES.clear(); DEBUG_REVISIONS.clear(); BRIEF_LINES.clear();
     }
 
-    public static void disconnect() { reset(); renderDebugFarmData = false; }
+    public static void disconnect() { reset(); FarmVisuals.configure(List.of()); renderDebugFarmData = false; }
 
     public static boolean shouldRenderDebugFarmData() {
         return renderDebugFarmData;
@@ -39,7 +39,11 @@ public final class AnimalFarmClientDebug {
     }
 
     public static boolean isEntitySick(int entityId) {
-        return ENTITY_SICK_STATES.getOrDefault(entityId, false);
+        return visual(entityId) == FarmAnimalStatePayload.Entry.SICK;
+    }
+
+    public static int visual(int entityId) {
+        return ENTITY_VISUALS.getOrDefault(entityId, 0);
     }
 
     public static void setEntityDebugData(List<FarmDebugDataPayload.Entry> entries) {
@@ -70,10 +74,13 @@ public final class AnimalFarmClientDebug {
     }
 
     public static void setEntitySickStates(FarmAnimalStatePayload payload) {
-        if (payload.reset()) ENTITY_SICK_STATES.clear();
+        if (payload.reset()) {
+            ENTITY_VISUALS.clear();
+            FarmVisuals.configure(payload.farmTypes());
+        }
         for (FarmAnimalStatePayload.Entry entry : payload.entries()) {
-            if (entry.sick()) ENTITY_SICK_STATES.put(entry.entityId(), true);
-            else ENTITY_SICK_STATES.remove(entry.entityId());
+            if (entry.visual() != 0) ENTITY_VISUALS.put(entry.entityId(), entry.visual());
+            else ENTITY_VISUALS.remove(entry.entityId());
         }
     }
 }

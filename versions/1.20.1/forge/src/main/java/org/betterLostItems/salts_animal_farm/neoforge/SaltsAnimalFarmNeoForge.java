@@ -1,5 +1,9 @@
 package org.betterLostItems.salts_animal_farm.neoforge;
 
+import org.betterLostItems.salts_animal_farm.FarmParticles;
+import net.minecraftforge.registries.DeferredRegister;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.core.particles.ParticleType;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
 import net.minecraftforge.api.distmarker.Dist;
@@ -29,6 +33,10 @@ public final class SaltsAnimalFarmNeoForge {
         IEventBus modBus = FMLJavaModLoadingContext.get().getModEventBus();
         SaltsAnimalFarmForgeNetworking.register();
         SaltsAnimalFarmPlatform.setClientboundPacketSender(SaltsAnimalFarmForgeNetworking::sendToPlayer);
+        DeferredRegister<ParticleType<?>> particles = DeferredRegister.create(Registries.PARTICLE_TYPE, Salts_animal_farm.MOD_ID);
+        particles.register(FarmParticles.HAPPY_ID, () -> FarmParticles.HAPPY);
+        particles.register(FarmParticles.SAD_ID, () -> FarmParticles.SAD);
+        particles.register(modBus);
         Salts_animal_farm.init(FMLPaths.CONFIGDIR.get());
         registerEvents();
 

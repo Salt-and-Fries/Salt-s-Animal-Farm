@@ -3,8 +3,8 @@ import net.minecraft.network.chat.Component;
 import java.util.List;
 
 public interface FarmRenderData {
-    void salts_animal_farm$setSick(boolean sick);
-    boolean salts_animal_farm$isSick();
+    int salts_animal_farm$appearance();
+    void salts_animal_farm$setAppearance(int flags);
     void salts_animal_farm$setLines(List<Component> lines);
     List<Component> salts_animal_farm$getLines();
 }

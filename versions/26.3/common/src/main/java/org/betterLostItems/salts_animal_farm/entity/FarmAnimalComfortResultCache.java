@@ -42,9 +42,9 @@ public final class FarmAnimalComfortResultCache {
         RECENT_DIRECT_RESULTS.remove(animal);
     }
 
-    public static Entry findRecentDirectResultToCopy(Animal animal, int radius) {
+    public static Entry findRecentDirectResultToCopy(Animal animal, String requestedTask, int radius) {
         refreshGeneration();
-        if (radius <= 0) {
+        if (radius <= 0 || RECENT_DIRECT_RESULTS.isEmpty()) {
             return null;
         }
 
@@ -55,8 +55,9 @@ public final class FarmAnimalComfortResultCache {
                 area,
                 nearbyAnimal -> nearbyAnimal != animal
                         && nearbyAnimal.isAlive()
-                        && SaltsAnimalFarmConfigLists.isManagedFarmAnimal(nearbyAnimal)
+                        && nearbyAnimal.getType() == animal.getType()
                         && RECENT_DIRECT_RESULTS.containsKey(nearbyAnimal)
+                        && SaltsAnimalFarmConfigLists.isManagedFarmAnimal(nearbyAnimal)
         );
         Entry best = null;
         double bestDistance = Double.MAX_VALUE;
@@ -74,7 +75,7 @@ public final class FarmAnimalComfortResultCache {
             }
 
             double distance = nearbyAnimal.distanceToSqr(animal);
-            if (distance < bestDistance) {
+            if (distance < bestDistance && entry.matches(requestedTask, distance, radius)) {
                 best = entry;
                 bestDistance = distance;
             }
@@ -88,6 +89,10 @@ public final class FarmAnimalComfortResultCache {
     }
 
     public record Entry(UUID sourceUuid, int sourceEntityId, Object sourceDimension, long completedTick, String taskName, boolean success) {
+        public boolean matches(String requestedTask, double distanceSquared, int radius) {
+            return radius > 0 && distanceSquared <= (double) radius * radius && taskName.equals(requestedTask);
+        }
+
         private boolean isFresh(long currentTick) {
             long age = currentTick - completedTick;
             return age >= 0L && age <= RECENT_RESULT_TICKS;
