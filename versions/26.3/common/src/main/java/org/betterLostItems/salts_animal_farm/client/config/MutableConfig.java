@@ -30,6 +30,9 @@ final class MutableConfig {
     int comfortSpaceRetargetIntervalTicks;
     int comfortMaxPathChecksPerSearch;
     int comfortPathfindingBudgetPerTick;
+    int comfortSearchesPerChunk;
+    int comfortSearchesPerServer;
+    int comfortRainSearchReserve;
     int comfortMemoryRadius;
     int comfortLingerTicks;
     int comfortTaskReachTimeoutTicks;
@@ -93,6 +96,9 @@ final class MutableConfig {
         comfortSpaceRetargetIntervalTicks = config.comfortSpaceRetargetIntervalTicks();
         comfortMaxPathChecksPerSearch = config.comfortMaxPathChecksPerSearch();
         comfortPathfindingBudgetPerTick = config.comfortPathfindingBudgetPerTick();
+        comfortSearchesPerChunk = config.comfortSearchesPerChunk();
+        comfortSearchesPerServer = config.comfortSearchesPerServer();
+        comfortRainSearchReserve = config.comfortRainSearchReserve();
         comfortMemoryRadius = config.comfortMemoryRadius();
         comfortLingerTicks = config.comfortLingerTicks();
         comfortTaskReachTimeoutTicks = config.comfortTaskReachTimeoutTicks();
@@ -137,6 +143,9 @@ final class MutableConfig {
                 comfortSpaceRetargetIntervalTicks,
                 comfortMaxPathChecksPerSearch,
                 comfortPathfindingBudgetPerTick,
+                comfortSearchesPerChunk,
+                comfortSearchesPerServer,
+                comfortRainSearchReserve,
                 comfortMemoryRadius,
                 comfortLingerTicks,
                 comfortTaskReachTimeoutTicks,

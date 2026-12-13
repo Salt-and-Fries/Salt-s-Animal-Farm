@@ -14,6 +14,7 @@ import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.TagsUpdatedEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
@@ -28,6 +29,7 @@ import org.betterLostItems.salts_animal_farm.debug.AnimalFarmDebugDataSender;
 import org.betterLostItems.salts_animal_farm.entity.FarmAnimalFearHandler;
 import org.betterLostItems.salts_animal_farm.entity.FarmAnimalStateSender;
 import org.betterLostItems.salts_animal_farm.entity.FarmAnimalWeightInteractionHandler;
+import org.betterLostItems.salts_animal_farm.entity.SaltsAnimalFarmConfigLists;
 import org.betterLostItems.salts_animal_farm.network.FarmAnimalStatePayload;
 import org.betterLostItems.salts_animal_farm.network.FarmDebugDataPayload;
 import org.betterLostItems.salts_animal_farm.network.OpenConfigScreenPayload;
@@ -65,6 +67,11 @@ public final class SaltsAnimalFarmNeoForge {
     }
 
     private static void registerEvents() {
+        NeoForge.EVENT_BUS.addListener((TagsUpdatedEvent event) -> {
+            if (event.shouldUpdateStaticData()) {
+                SaltsAnimalFarmConfigLists.onTagsLoaded(event instanceof TagsUpdatedEvent.ClientPacketReceived);
+            }
+        });
         NeoForge.EVENT_BUS.addListener(SaltsAnimalFarmNeoForge::onRegisterCommands);
         NeoForge.EVENT_BUS.addListener(SaltsAnimalFarmNeoForge::onServerTick);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStoppedEvent event) -> org.betterLostItems.salts_animal_farm.entity.FarmWorkScheduler.onServerStopped(event.getServer()));

@@ -4,15 +4,18 @@ import org.betterLostItems.salts_animal_farm.FarmParticles;
 import org.betterLostItems.salts_animal_farm.config.ConfigPersistence;
 import org.betterLostItems.salts_animal_farm.debug.AnimalFarmDebugDataSender;
 
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.animal.Animal;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.Vec3;
 import org.betterLostItems.salts_animal_farm.Salts_animal_farm;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.WeakHashMap;
 
@@ -22,6 +25,12 @@ public final class FarmWorkScheduler {
     private final ArrayDeque<Work> normal = new ArrayDeque<>();
     private final ArrayDeque<Work> urgent = new ArrayDeque<>();
     private final ArrayDeque<SweatSpray> sprays = new ArrayDeque<>();
+    private static final int MAX_CANDIDATES = 4096;
+    private final SearchCounts searches = new SearchCounts();
+    private final Map<SearchOrigin, SearchCounts> searchesByChunk = new HashMap<>();
+    private int peakSearches;
+    private int peakCoverSearches;
+    private int peakChunkSearches;
     private int tick = Integer.MIN_VALUE;
     private int paths;
     private int urgentPaths;
@@ -50,8 +59,90 @@ public final class FarmWorkScheduler {
         (urgent ? scheduler.urgent : scheduler.normal).addLast(work);
     }
 
+    private record SearchOrigin(ResourceKey<Level> dimension, int x, int z) {
+        static SearchOrigin of(Animal animal) {
+            return new SearchOrigin(animal.level().dimension(), animal.getBlockX() >> 4, animal.getBlockZ() >> 4);
+        }
+    }
+
+    private static final class SearchCounts {
+        int active;
+        int cover;
+
+        boolean allows(boolean rain, int ordinaryLimit, int reserve) {
+            if (active >= ordinaryLimit + reserve) return false;
+            // Cover can borrow half the ordinary slots. The other half stays available in a storm.
+            return rain ? cover < reserve + ordinaryLimit / 2 : active - cover < ordinaryLimit;
+        }
+
+        void adjust(boolean rain, int delta) {
+            active += delta;
+            if (rain) cover += delta;
+        }
+    }
+
+    /** Server-thread preflight before allocating a search. Only submitSearch takes a slot. */
+    public static boolean canSearch(Animal animal, boolean cover) {
+        if (!(animal.level() instanceof ServerLevel level)) return false;
+        FarmWorkScheduler scheduler = SERVERS.get(level.getServer());
+        return scheduler == null || scheduler.canSearch(SearchOrigin.of(animal), cover);
+    }
+
+    private boolean canSearch(SearchOrigin origin, boolean cover) {
+        var config = Salts_animal_farm.CONFIG;
+        int reserve = config.comfortRainSearchReserve();
+        if (!searches.allows(cover, config.comfortSearchesPerServer(), reserve)) return false;
+        SearchCounts chunk = searchesByChunk.get(origin);
+        int limit = config.comfortSearchesPerChunk();
+        int chunkReserve = Math.min(reserve, Math.max(1, limit / 2));
+        return chunk == null || chunk.allows(cover, limit, chunkReserve);
+    }
+
+    /** Check and enqueue together on the owning server thread. Escape navigation bypasses these limits. */
+    public static boolean submitSearch(Animal animal, Work work, boolean cover) {
+        if (!(animal.level() instanceof ServerLevel level)) return false;
+        FarmWorkScheduler scheduler = SERVERS.computeIfAbsent(level.getServer(), ignored -> new FarmWorkScheduler());
+        return scheduler.submitSearch(SearchOrigin.of(animal), work, cover);
+    }
+
+    private boolean submitSearch(SearchOrigin origin, Work work, boolean cover) {
+        if (!canSearch(origin, cover)) return false;
+        SearchCounts chunk = searchesByChunk.computeIfAbsent(origin, ignored -> new SearchCounts());
+        (cover ? urgent : normal).addLast(new SearchWork(origin, work, cover));
+        searches.adjust(cover, 1);
+        chunk.adjust(cover, 1);
+        peakSearches = Math.max(peakSearches, searches.active);
+        peakCoverSearches = Math.max(peakCoverSearches, searches.cover);
+        peakChunkSearches = Math.max(peakChunkSearches, chunk.active);
+        return true;
+    }
+
+    private record SearchWork(SearchOrigin origin, Work work, boolean cover) implements Work {
+        @Override
+        public boolean advance(FarmWorkScheduler budget) {
+            // Only a yielded search is requeued. Completion, cancellation and exceptions release its original slot.
+            boolean complete = true;
+            try {
+                complete = work.advance(budget);
+                return complete;
+            } finally {
+                if (complete) {
+                    budget.searches.adjust(cover, -1);
+                    SearchCounts chunk = budget.searchesByChunk.get(origin);
+                    chunk.adjust(cover, -1);
+                    if (chunk.active == 0) budget.searchesByChunk.remove(origin);
+                }
+            }
+        }
+    }
+
+    /** Use spare capacity when only a few pens have work. Admission still checks every probe. */
+    public int searchSliceSize() {
+        return Math.clamp(MAX_CANDIDATES / Math.max(1, searches.active), 64, 256);
+    }
+
     public boolean candidate() {
-        if (candidates >= 4096 || System.nanoTime() >= deadline) return false;
+        if (candidates >= MAX_CANDIDATES || System.nanoTime() >= deadline) return false;
         candidates++;
         return true;
     }
@@ -88,7 +179,7 @@ public final class FarmWorkScheduler {
         int urgentCount = scheduler.urgent.size();
         int normalCount = scheduler.normal.size();
         while (urgentCount > 0 || normalCount > 0) {
-            if (System.nanoTime() >= scheduler.deadline || scheduler.candidates >= 4096) break;
+            if (System.nanoTime() >= scheduler.deadline || scheduler.candidates >= MAX_CANDIDATES) break;
             if (scheduler.urgentFirst) {
                 if (urgentCount-- > 0) scheduler.runOne(scheduler.urgent);
                 if (normalCount-- > 0) scheduler.runOne(scheduler.normal);
@@ -149,10 +240,15 @@ public final class FarmWorkScheduler {
     public static String statistics(MinecraftServer server) {
         FarmWorkScheduler scheduler = SERVERS.get(server);
         if (scheduler == null) return "Farm work: idle";
+        int busiest = 0;
+        for (SearchCounts chunk : scheduler.searchesByChunk.values()) busiest = Math.max(busiest, chunk.active);
         return "Farm work: pending=" + (scheduler.normal.size() + scheduler.urgent.size())
                 + " candidates=" + scheduler.candidates + " paths=" + scheduler.paths + " emergencyPaths=" + scheduler.urgentPaths
                 + " peakCandidates=" + scheduler.peakCandidates + " peakOccupancy=" + scheduler.peakOccupancy + " peakPaths=" + scheduler.peakPaths
-                + " peakEmergencyPaths=" + scheduler.peakUrgentPaths + " maxSliceMicros=" + scheduler.maxSliceNanos / 1000;
+                + " peakEmergencyPaths=" + scheduler.peakUrgentPaths + " maxSliceMicros=" + scheduler.maxSliceNanos / 1000
+                + " searches=" + scheduler.searches.active + " coverSearches=" + scheduler.searches.cover + " chunkSearches=" + busiest
+                + " peakSearches=" + scheduler.peakSearches + " peakCoverSearches=" + scheduler.peakCoverSearches
+                + " peakChunkSearches=" + scheduler.peakChunkSearches;
     }
 
     private void runOne(ArrayDeque<Work> queue) {

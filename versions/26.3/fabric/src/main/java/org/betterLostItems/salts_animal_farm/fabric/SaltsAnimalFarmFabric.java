@@ -6,6 +6,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.CommonLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
@@ -18,6 +19,7 @@ import org.betterLostItems.salts_animal_farm.debug.AnimalFarmDebugDataSender;
 import org.betterLostItems.salts_animal_farm.entity.FarmAnimalFearHandler;
 import org.betterLostItems.salts_animal_farm.entity.FarmAnimalStateSender;
 import org.betterLostItems.salts_animal_farm.entity.FarmAnimalWeightInteractionHandler;
+import org.betterLostItems.salts_animal_farm.entity.SaltsAnimalFarmConfigLists;
 import org.betterLostItems.salts_animal_farm.network.FarmAnimalStatePayload;
 import org.betterLostItems.salts_animal_farm.network.FarmDebugDataPayload;
 import org.betterLostItems.salts_animal_farm.network.OpenConfigScreenPayload;
@@ -52,6 +54,7 @@ public final class SaltsAnimalFarmFabric implements ModInitializer {
     }
 
     private static void registerEvents() {
+        CommonLifecycleEvents.TAGS_LOADED.register((registries, client) -> SaltsAnimalFarmConfigLists.onTagsLoaded(client));
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 AnimalFarmDebugCommands.register(dispatcher));
         ServerTickEvents.END_SERVER_TICK.register(server -> {

@@ -1,5 +1,6 @@
 """Controlled Minecraft 26.3 farm layouts for verify-servers.py --comfort."""
 EXPECTED = {
+    "SAF_BEHIND_WALL", "SAF_DANGER_BLOCKED", "SAF_DANGER_CLEARED",
     "SAF_LOCAL_WATER", "SAF_PERSONAL_RETURN", "SAF_SHARED_RETURN", "SAF_FORGOT_WATER",
     "SAF_STALE_HINT", "SAF_BLOCKED_MEMORY", "SAF_CARPET_NAP", "SAF_WATER_IN_TRANSIT",
     "SAF_MEMORY_SAVED", "SAF_MEMORY_DISABLED", "SAF_EXPLORED_NAP",
@@ -109,6 +110,24 @@ def timeline():
         (2, [
             "execute as @e[tag=disabled,nbt={SaltsAnimalFarm:{TotalSuccessfulTasks:1}}] "
             "unless data entity @s SaltsAnimalFarm.ComfortMemory run say SAF_MEMORY_DISABLED",
+            # Rebind registry tags. Both animals share an 8-block area. Only one
+            # can see the husk, which is identified through the undead tag.
+            "difficulty normal", "gamerule minecraft:spawn_mobs false", "reload",
+        ]),
+        (3, [
+            "fill 23 -60 48 26 -57 53 minecraft:stone",
+            "fill 24 -60 49 25 -57 52 air",
+            spawn("husk", "threat", 24, 49, True),
+            spawn("cow", "visible", 25, 51), spawn("cow", "hidden", 27, 51),
+            "execute positioned 26.5 -60 51.5 run animalfarm task sunlight 2",
+        ]),
+        (3, [
+            check("hidden", 'LastComfortTask:"sunlight",TotalSuccessfulTasks:1', "SAF_BEHIND_WALL"),
+            check("visible", "TotalSuccessfulTasks:0,TotalFailedTasks:0", "SAF_DANGER_BLOCKED"),
+            "kill @e[tag=threat]",
+        ]),
+        (4, [
+            check("visible", 'LastComfortTask:"sunlight",TotalSuccessfulTasks:1', "SAF_DANGER_CLEARED"),
             "animalfarm performance", "save-all flush", "say SAF_SMOKE_COMPLETE", "stop",
         ]),
     ]

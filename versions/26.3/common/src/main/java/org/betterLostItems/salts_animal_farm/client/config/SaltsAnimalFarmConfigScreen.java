@@ -157,6 +157,9 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         list.addInt("Space Retarget Ticks", "Recheck the chosen open spot after this many game ticks. Only replace it if blocked.", values.comfortSpaceRetargetIntervalTicks, value -> values.comfortSpaceRetargetIntervalTicks = value);
         list.addInt("Max Path Checks Per Search", "Maximum routes to try from one search area. Work is spread across ticks.", values.comfortMaxPathChecksPerSearch, value -> values.comfortMaxPathChecksPerSearch = value);
         list.addInt("Pathfinding Budget Per Tick", "Shared comfort pathfinding checks allowed each server tick.", values.comfortPathfindingBudgetPerTick, value -> values.comfortPathfindingBudgetPerTick = value);
+        list.addInt("Searches Per Chunk", "Concurrent normal comfort searches starting in one chunk. Default 4, maximum 64.", values.comfortSearchesPerChunk, value -> values.comfortSearchesPerChunk = value);
+        list.addInt("Searches Per Server", "Concurrent normal comfort searches across dimensions. Default 64, maximum 512.", values.comfortSearchesPerServer, value -> values.comfortSearchesPerServer = value);
+        list.addInt("Rain Search Reserve", "Additional search capacity for rain shelter. Default 32, maximum 256.", values.comfortRainSearchReserve, value -> values.comfortRainSearchReserve = value);
         list.addInt("Comfort Memory Radius", "Use remembered spots up to 24 blocks away by default. 0 disables memory. Maximum 64.", values.comfortMemoryRadius, value -> values.comfortMemoryRadius = value);
 
         list.addSection("Hostile Fear");

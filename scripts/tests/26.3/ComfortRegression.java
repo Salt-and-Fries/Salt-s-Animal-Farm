@@ -1,21 +1,41 @@
 import org.betterLostItems.salts_animal_farm.config.SaltsAnimalFarmConfig;
 import org.betterLostItems.salts_animal_farm.entity.ai.PerimeterCursor;
 
+import org.betterLostItems.salts_animal_farm.entity.FarmWorkScheduler;
+import org.betterLostItems.salts_animal_farm.entity.ai.ShelterRetry;
+
+import java.util.ArrayDeque;
 import java.util.Map;
 
 /** Test discovery order and the exact set of newly visible positions after a walk. */
 final class ComfortRegression {
     static void run() throws Exception {
+        admissionLimits();
+        shelterBackoff();
         var defaults = SaltsAnimalFarmConfig.DEFAULT;
         check(defaults.comfortMemoryRadius() == 24 && defaults.comfortSearchRadius() == 8, "Unexpected discovery ranges");
         var gson = new com.google.gson.Gson();
         var old = gson.toJsonTree(defaults).getAsJsonObject();
         old.remove("comfortMemoryRadius");
+        old.remove("comfortSearchesPerChunk");
+        old.remove("comfortSearchesPerServer");
+        old.remove("comfortRainSearchReserve");
         old.addProperty("comfortOutcomeCopyRadius", 0);
         old.addProperty("comfortSearchSamples", 28);
         old.addProperty("comfortSearchRadius", 12);
         var migrated = gson.fromJson(old, SaltsAnimalFarmConfig.class).sanitized();
         check(migrated.comfortMemoryRadius() == 24 && migrated.comfortSearchRadius() == 12, "Old radius migration");
+        check(migrated.comfortSearchesPerChunk() == 4 && migrated.comfortSearchesPerServer() == 64
+                && migrated.comfortRainSearchReserve() == 32, "Search capacity migration");
+        var high = OptimizationRegression.with(Map.of("comfortSearchesPerChunk", 1000, "comfortSearchesPerServer", 1000,
+                "comfortRainSearchReserve", 1000));
+        check(high.comfortSearchesPerChunk() == 64 && high.comfortSearchesPerServer() == 512
+                && high.comfortRainSearchReserve() == 256, "Search capacity ceiling");
+        check(configMenuRoundTrip(high).equals(high), "Config screen dropped search limits");
+        var low = OptimizationRegression.with(Map.of("comfortSearchesPerChunk", -1, "comfortSearchesPerServer", 0,
+                "comfortRainSearchReserve", -1));
+        check(low.comfortSearchesPerChunk() == 4 && low.comfortSearchesPerServer() == 64
+                && low.comfortRainSearchReserve() == 32, "Invalid search capacity fallback");
         check(!gson.toJson(migrated).contains("comfortOutcomeCopyRadius"), "Obsolete setting persisted");
         check(configMenuRoundTrip(migrated).equals(migrated), "Config menu changed migrated values");
         for (int radius : new int[]{-1, 0, 1, 24, 64, 101}) {
@@ -32,6 +52,64 @@ final class ComfortRegression {
                 verify(size, vertical, 3, -1, size + 1);
             }
         }
+    }
+
+    private static void shelterBackoff() {
+        int ticks = 0;
+        for (int expected : new int[]{100, 200, 400, 600, 600}) {
+            ticks = ShelterRetry.nextDelayTicks(ticks);
+            check(ticks == expected, "Unbounded or missing shelter backoff");
+        }
+        check(!ShelterRetry.movedEnough(15, 8) && ShelterRetry.movedEnough(16, 8), "Shelter movement reset");
+        check(ShelterRetry.staggerTicks(-1) == 19 && ShelterRetry.staggerTicks(20) == 0, "Rain stagger");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void admissionLimits() throws Exception {
+        var type = FarmWorkScheduler.class;
+        var init = type.getDeclaredConstructor();
+        init.setAccessible(true);
+        var scheduler = init.newInstance();
+        var origin = Class.forName(type.getName() + "$SearchOrigin");
+        var key = origin.getDeclaredConstructors()[0];
+        key.setAccessible(true);
+        var submit = type.getDeclaredMethod("submitSearch", origin, FarmWorkScheduler.Work.class, boolean.class);
+        submit.setAccessible(true);
+        var normal = type.getDeclaredField("normal");
+        normal.setAccessible(true);
+        var urgent = type.getDeclaredField("urgent");
+        urgent.setAccessible(true);
+        var jobs = (ArrayDeque<FarmWorkScheduler.Work>) normal.get(scheduler);
+        var covers = (ArrayDeque<FarmWorkScheduler.Work>) urgent.get(scheduler);
+        FarmWorkScheduler.Work finished = budget -> true;
+        Object first = key.newInstance(null, 0, 0);
+        int[] calls = {0};
+        FarmWorkScheduler.Work yielding = budget -> ++calls[0] == 2;
+        check((boolean) submit.invoke(scheduler, first, yielding, false), "First search was rejected");
+        for (int i = 1; i < 64; i++) {
+            check((boolean) submit.invoke(scheduler, key.newInstance(null, i / 4, 0), finished, false), "Early cap");
+            if (i == 3) check(!(boolean) submit.invoke(scheduler, first, finished, false), "Exceeded chunk limit");
+        }
+        Object other = key.newInstance(null, 0, -1);
+        check(!(boolean) submit.invoke(scheduler, other, finished, false), "Exceeded server limit");
+        var job = jobs.removeFirst();
+        check(!job.advance(scheduler) && !(boolean) submit.invoke(scheduler, other, finished, false),
+                "A yielded job lost its slot");
+        check(job.advance(scheduler) && (boolean) submit.invoke(scheduler, first, finished, false),
+                "Completed job leaked a slot");
+        for (int i = 0; i < 32; i++) {
+            check((boolean) submit.invoke(scheduler, key.newInstance(null, i / 2, 0), finished, true),
+                    "Ordinary searches consumed rain reserve");
+        }
+        check(!(boolean) submit.invoke(scheduler, other, finished, true), "Exceeded combined capacity");
+        while (!jobs.isEmpty()) jobs.removeFirst().advance(scheduler);
+        while (!covers.isEmpty()) covers.removeFirst().advance(scheduler);
+        for (int i = 0; i < 64; i++) {
+            check((boolean) submit.invoke(scheduler, key.newInstance(null, i / 4, 0), finished, true),
+                    "Rain could not borrow spare capacity");
+        }
+        check(!(boolean) submit.invoke(scheduler, other, finished, true)
+                && (boolean) submit.invoke(scheduler, first, finished, false), "Rain starved ordinary work");
     }
 
     private static SaltsAnimalFarmConfig configMenuRoundTrip(SaltsAnimalFarmConfig settings) throws Exception {

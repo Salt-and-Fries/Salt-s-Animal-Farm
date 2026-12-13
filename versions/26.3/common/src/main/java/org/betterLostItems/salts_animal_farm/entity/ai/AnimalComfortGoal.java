@@ -30,7 +30,12 @@ public final class AnimalComfortGoal extends Goal {
     private final WeightedFarmAnimal weighted;
     private long nextAttempt;
     private long nextCover;
-    private boolean seekingCover;
+    private ShelterRetry shelterRetry;
+    private ComfortTask waitingTask;
+    private Continuation continuation;
+
+    // A busy chunk can delay the next leg. Keep the attempt's progress, never a stale path.
+    private record Continuation(int walks, int retargets, BlockPos scanned, boolean explore) { }
 
     private ComfortTask task;
     private SaltsAnimalFarmConfig config;
@@ -63,20 +68,53 @@ public final class AnimalComfortGoal extends Goal {
                 || animal.hurtTime > 0) return false;
         long now = animal.level().getGameTime();
         boolean cover = AnimalWeatherComfort.shouldSeekRainCover(animal);
-        if (cover && !seekingCover) nextCover = now + Math.floorMod(animal.getId(), 20);
-        seekingCover = cover;
-        if (!weighted.salts_animal_farm$hasForcedComfortTask() && now < (cover ? nextCover : nextAttempt)) return false;
+        if (cover && shelterRetry == null) shelterRetry = new ShelterRetry();
+        boolean coverReady = shelterRetry != null && shelterRetry.ready(animal, cover, now);
+        if (!cover) nextCover = 0;
+        boolean forced = weighted.salts_animal_farm$hasForcedComfortTask();
+        if (!forced && (cover ? !coverReady || now < nextCover : now < nextAttempt)) return false;
         if (ComfortChecks.danger(animal)) {
             nextAttempt = nextCover = now + 20;
             return false;
         }
-        String forced = weighted.salts_animal_farm$consumeForcedComfortTask();
-        if (forced == null && cover) task = ComfortTask.COVER;
-        else {
-            task = forced == null || forced.isBlank() ? pickTask() : ComfortTask.byName(forced);
+
+        ComfortTask requested;
+        if (forced) {
+            String name = weighted.salts_animal_farm$consumeForcedComfortTask();
+            waitingTask = null;
+            continuation = null;
+            requested = name == null || name.isBlank() ? pickTask() : ComfortTask.byName(name);
+            if (requested == null) return false;
+        } else if (cover) {
+            requested = ComfortTask.COVER;
+        } else {
+            requested = waitingTask != null ? waitingTask : pickTask();
+        }
+
+        // Do not take MOVE or start a deadline while waiting. Already-satisfied
+        // tasks need no search slot, even if this chunk is busy.
+        if (!FarmWorkScheduler.canSearch(animal, requested == ComfortTask.COVER)
+                && !ComfortChecks.satisfied(animal, requested)) {
+            retryLater(requested, now);
+            return false;
+        }
+
+        task = requested;
+        if (task != ComfortTask.COVER) {
+            waitingTask = null;
             scheduleNextAttempt(now, Salts_animal_farm.CONFIG);
         }
-        return task != null;
+        return true;
+    }
+
+    private void retryLater(ComfortTask requested, long now) {
+        long retry = now + 20 + animal.getRandom().nextInt(41);
+        if (requested == ComfortTask.COVER) {
+            nextCover = retry;
+        } else {
+            waitingTask = requested;
+            nextAttempt = retry;
+        }
     }
 
     private ComfortTask pickTask() {
@@ -102,7 +140,20 @@ public final class AnimalComfortGoal extends Goal {
         weighted.salts_animal_farm$setCurrentComfortTask(task.taskName());
         animal.getNavigation().stop();
         debug("starting");
-        if (!completeHere()) search(null, true);
+        Continuation saved = task == ComfortTask.COVER ? null : continuation;
+        if (task != ComfortTask.COVER) continuation = null;
+        if (completeHere()) return;
+        if (saved == null) {
+            search(null, true);
+        } else {
+            walks = saved.walks();
+            retargets = saved.retargets();
+            if (saved.explore() && animal.blockPosition().distSqr(saved.scanned()) < 4) {
+                explore(saved.scanned(), true);
+            } else {
+                search(saved.scanned(), false);
+            }
+        }
     }
 
     // The goal owns danger checks, including while a search is queued. A scheduler
@@ -170,7 +221,10 @@ public final class AnimalComfortGoal extends Goal {
         friend = null;
         exploring = false;
         search = new ComfortSearch(animal, task, config.comfortSearchRadius(), useMemory, exhaustedOrigin);
-        FarmWorkScheduler.submit(animal, search, task == ComfortTask.COVER);
+        if (!FarmWorkScheduler.submitSearch(animal, search, task == ComfortTask.COVER)) {
+            if (task != ComfortTask.COVER) continuation = new Continuation(walks, retargets, exhaustedOrigin, false);
+            defer();
+        }
     }
 
     private void consumeSearch() {
@@ -186,17 +240,26 @@ public final class AnimalComfortGoal extends Goal {
                 fail("no reachable target");
                 return;
             }
-            debug("exploring");
-            wander = new ComfortWander(animal, previousOrigin, config.comfortSearchRadius(), ++walks);
-            previousOrigin = completed.origin();
-            exhaustedArea = completed.exhaustedArea();
-            FarmWorkScheduler.submit(animal, wander, false);
+            explore(completed.origin(), completed.exhaustedArea());
             return;
         }
 
         target = completed.result();
         friend = completed.friend();
         if (!validDestination() || !startRoute(completed.path())) retarget();
+    }
+
+    private void explore(BlockPos origin, boolean exhausted) {
+        wander = new ComfortWander(animal, previousOrigin, config.comfortSearchRadius(), walks + 1);
+        if (!FarmWorkScheduler.submitSearch(animal, wander, false)) {
+            continuation = new Continuation(walks, retargets, exhausted ? origin : null, exhausted);
+            defer();
+            return;
+        }
+        debug("exploring");
+        walks++;
+        previousOrigin = origin;
+        exhaustedArea = exhausted;
     }
 
     private void consumeWander() {
@@ -277,6 +340,7 @@ public final class AnimalComfortGoal extends Goal {
             FarmComfortMemory.remember(animal, task, spot);
         }
         if (task == ComfortTask.COVER) {
+            if (shelterRetry != null) shelterRetry.clear();
             weighted.salts_animal_farm$setLastComfortTask(task.taskName());
             weighted.salts_animal_farm$setLastComfortTaskResult("Covered");
         } else {
@@ -289,15 +353,14 @@ public final class AnimalComfortGoal extends Goal {
 
     private void defer() {
         debug("deferred");
-        if (task == ComfortTask.COVER) nextCover = level.getGameTime() + 20;
-        else nextAttempt = level.getGameTime() + 20;
+        retryLater(task, level.getGameTime());
         reset();
     }
 
     private void fail(String reason) {
         debug(reason);
         if (task == ComfortTask.COVER) {
-            nextCover = level.getGameTime() + 100 + animal.getRandom().nextInt(41);
+            if (shelterRetry != null) shelterRetry.failed(animal, level.getGameTime());
         } else {
             weighted.salts_animal_farm$recordComfortFailure();
             weighted.salts_animal_farm$setLastComfortTaskResult("Failed: " + reason);

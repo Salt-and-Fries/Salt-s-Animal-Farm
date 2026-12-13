@@ -15,7 +15,6 @@ import java.util.List;
 
 /** A single search. Only the scheduler advances the cursor or runs pathfinding. */
 final class ComfortSearch implements FarmWorkScheduler.Work {
-    private static final int CANDIDATES_PER_SLICE = 64;
     private static final int PATHS_PER_SLICE = 2;
     private final Animal animal;
     private final Level level;
@@ -85,7 +84,8 @@ final class ComfortSearch implements FarmWorkScheduler.Work {
         }
         // Give the next animal a turn even when this one has many unreachable targets.
         int slice = Math.min(pathsLeft, PATHS_PER_SLICE);
-        for (int i = 0; i < CANDIDATES_PER_SLICE && slice > 0; i++) {
+        int probes = budget.searchSliceSize();
+        for (int i = 0; i < probes && slice > 0; i++) {
             if (!budget.candidate()) return false;
             if (pending == null) {
                 if (result != null || !nextCandidate()) return done = true;

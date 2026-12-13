@@ -89,7 +89,8 @@ and multiplayer packet handling also need in-game testing before publishing.
 
 Run `py scripts/verify-servers.py --comfort` for both 26.3 loaders. It checks
 the route to a known water source 20 blocks away, discovery beyond the local
-radius, blocked friends, removal of water, disabling memory and neutral cover.
+radius, blocked friends, removal of water, disabling memory, neutral cover
+and individual lines of sight to a hostile mob after reloading data packs.
 
 ## What The Mod Does Not Add
 
@@ -473,6 +474,9 @@ Default timing:
 | `comfortSpaceRetargetIntervalTicks` | `40` | Interval between open-space retarget checks. On 26.3 only blocked targets are replaced. |
 | `comfortMaxPathChecksPerSearch` | `12` | On 26.3 this limits paths per local search. Earlier targets apply it per slice. |
 | `comfortPathfindingBudgetPerTick` | `64` | Shared comfort pathfinding checks allowed each server tick. |
+| `comfortSearchesPerChunk` | `4` | 26.3 only. Active ordinary searches per starting chunk. |
+| `comfortSearchesPerServer` | `64` | 26.3 only. Active ordinary searches across all dimensions. |
+| `comfortRainSearchReserve` | `32` | 26.3 only. Extra search slots for rain cover. |
 | `comfortOutcomeCopyRadius` | `0` | Earlier targets only. Radius for copying results from animals of the same type. `0` disables copying. |
 | `comfortLingerTicks` | `20` | Kept for config compatibility and read-only in the menu. Animals complete tasks immediately when the condition is met. |
 | `comfortTaskReachTimeoutTicks` | `200` | Time allowed to reach or satisfy a target. |
@@ -755,8 +759,35 @@ blocks with empty collision shapes.
    checking new ground from each stop. Walks typically cover 6–10 blocks in
    open terrain and can be shorter in pens. A fully scanned area can be
    skipped on the next pass. If no new area is reachable, an ordinary task
-   can fail sooner. Rain cover skips exploration and retries after 100–140
-   ticks on failure. Rain exposure is tracked separately.
+   can fail sooner. Rain cover skips exploration. Rain exposure is tracked
+   separately.
+
+### Large farms in 26.3
+
+An animal that is already comfortable can finish immediately. If it needs to
+search and no slot is available, it keeps its task and can continue normal
+movement until it retries 20–60 ticks later. Waiting costs no weight. Timeouts
+start on admission. A search releases its slot when the scheduled work ends,
+so a long walk does not occupy a slot. Panic and flight use separate capacity.
+
+With the defaults, up to 64 ordinary searches and 32 additional shelter searches
+can run across the server. Shelter can borrow half the ordinary capacity,
+leaving at least 32 ordinary slots available during a storm. Each starting chunk
+has four ordinary slots and two additional shelter slots. The combined limits
+are 96 per server and six per chunk. These limits apply across species.
+A search can check 64–256 positions in a slice, depending on contention, with
+a shared ceiling of 4,096 checks per tick and a soft three-millisecond guard.
+
+The first failed shelter search delays the next attempt by 100–140 ticks.
+Consecutive misses increase the wait to 200–240, 400–440, then 600–640 ticks.
+Getting under cover, the rain ending, moving at least half the local search
+radius from the failed attempt or changing biome, dimension or config resets
+the delay. Biome precipitation results are reused for up to ten ticks per
+block position. Roof checks refresh each tick.
+
+Use `/animalfarm performance` to see active searches, the shelter subset and
+the busiest chunk, alongside peak counts and the existing work budgets.
+Animals waiting outside the search queue are excluded from these counts.
 
 ### Earlier versions
 
@@ -881,6 +912,13 @@ unchanged, including intentionally configured arthropods or bees.
 ## Hostile Flee Behavior
 
 Animals periodically scan for visible scary mobs.
+
+On 26.3, animals in the same 8×8×8 area can share a nearby candidate list for
+one tick. Each animal checks its own range and line of sight. Comfort and rain
+logic can reuse a clear result for 10–20 ticks, staggered by animal ID. Moving
+two blocks or more forces a new check. Scheduled flight scans still require a
+current result, and injury and panic remain immediate. Configured entity and
+block tags are resolved on config changes and data pack reloads.
 
 Default hostile settings:
 
@@ -1322,7 +1360,9 @@ screen changes apply immediately to the local instance.
 ## Full Default Config Values
 
 The example below shows the earlier targets. For a fresh 26.3 config use
-`"comfortSearchRadius": 8` and `"comfortMemoryRadius": 24`. Remove
+`"comfortSearchRadius": 8`, `"comfortMemoryRadius": 24`,
+`"comfortSearchesPerChunk": 4`, `"comfortSearchesPerServer": 64` and
+`"comfortRainSearchReserve": 32`. Remove
 `comfortSearchSamples` and `comfortOutcomeCopyRadius`. Existing files are
 migrated on load and keep their configured local search radius.
 
@@ -1430,6 +1470,9 @@ Config values are sanitized on load and save.
 | `comfortMaxPathChecksPerSearch` | Missing or non-positive values fall back to default; otherwise at least `1`. |
 | `comfortPathfindingBudgetPerTick` | Missing or non-positive values fall back to default; otherwise at least `8`. |
 | `comfortMemoryRadius` | 26.3 only. Missing values use `24`. Clamped to `0`–`64`. |
+| `comfortSearchesPerChunk` | 26.3 only. Range 1–64. Missing or nonpositive values use 4. |
+| `comfortSearchesPerServer` | 26.3 only. Range 1–512. Missing or nonpositive values use 64. |
+| `comfortRainSearchReserve` | 26.3 only. Range 1–256. Missing or nonpositive values use 32. |
 | `comfortOutcomeCopyRadius` | Earlier targets only. Negative values become `0`. |
 | `comfortLingerTicks` | At least `1`. |
 | `comfortTaskReachTimeoutTicks` | At least `20`. |
