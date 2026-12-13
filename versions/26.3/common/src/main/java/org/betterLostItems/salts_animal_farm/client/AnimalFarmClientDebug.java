@@ -6,10 +6,8 @@ import org.betterLostItems.salts_animal_farm.network.FarmAnimalStatePayload;
 import org.betterLostItems.salts_animal_farm.network.FarmDebugDataPayload;
 
 import java.util.HashMap;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.WeakHashMap;
 
 public final class AnimalFarmClientDebug {
     private static final Map<Integer, List<Component>> ENTITY_DEBUG_LINES = new HashMap<>();

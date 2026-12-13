@@ -28,7 +28,7 @@ def targets():
     )
 
 
-def verify(target, run_id, timeout, optimization=False, stress_animals=8, report_fixes=False):
+def verify(target, run_id, timeout, optimization=False, stress_animals=8, report_fixes=False, comfort=False):
     version, loader = target.split(":")
     directory = ROOT / "build/compatibility-smoke" / run_id / version / loader
     directory.mkdir(parents=True)
@@ -57,6 +57,10 @@ def verify(target, run_id, timeout, optimization=False, stress_animals=8, report
                         + ["#minecraft:fall_damage_immune"],
         "comfortTaskAverageDelayTicks": 12000,
         "comfortTaskDelayJitterTicks": 0,
+        **({"enable_detailed_debug_information": True, "enableRainBehavior": True,
+            "comfortSearchRadius": 8, "comfortVerticalSearch": 4, "comfortMemoryRadius": 24,
+            "comfortMaxTaskTicks": 600, "comfortTaskReachTimeoutTicks": 200, "comfortMoveSpeed": 1.0,
+            "comfortPathfindingBudgetPerTick": 8, "comfortMaxPathChecksPerSearch": 12} if comfort else {}),
         **({"enableRainBehavior": True, "comfortPathfindingBudgetPerTick": 8,
             "comfortSearchRadius": 12, "comfortVerticalSearch": 4, "comfortSearchSamples": 28,
             "comfortMaxTaskTicks": 600, "comfortTaskReachTimeoutTicks": 200, "comfortMoveSpeed": 1.0,
@@ -106,11 +110,12 @@ def verify(target, run_id, timeout, optimization=False, stress_animals=8, report
     phase_index = 0
     phase_at = None
     performance = []
-    if optimization:
-        spec = importlib.util.spec_from_file_location("optimization_scenarios", ROOT / "scripts/optimization-scenarios.py")
+    if optimization or comfort:
+        suite = "comfort" if comfort else "optimization"
+        spec = importlib.util.spec_from_file_location(suite, ROOT / f"scripts/{suite}-scenarios.py")
         scenario = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(scenario)
-        phases = scenario.timeline(stress_animals)
+        phases = scenario.timeline() if comfort else scenario.timeline(stress_animals)
         expected.update(scenario.EXPECTED)
         if report_fixes:
             # Add reload/debug regressions after the existing behavior and budget checks.
@@ -173,7 +178,7 @@ def verify(target, run_id, timeout, optimization=False, stress_animals=8, report
                     "say SAF_SMOKE_COMPLETE",
                     "stop",
                 ])
-                if optimization:
+                if phases:
                     send(checks[:-3] + phases[0][1])
                     phase_index = 1
                     phase_at = time.monotonic() + phases[phase_index][0]
@@ -233,6 +238,9 @@ def verify(target, run_id, timeout, optimization=False, stress_animals=8, report
               "invalid_config_entries": invalid_entries,
               "exit_code": process.returncode, "timed_out": timed_out,
               "missing_checks": missing, "log": str(log_path)}
+    if comfort:
+        result["comfort_routes"] = scenario.route_checks(log_path.read_text(encoding="utf-8"))
+        result["passed"] &= all(result["comfort_routes"].values())
     if report_fixes:
         output = log_path.read_text(encoding="utf-8")
         live_output = (directory / "logs/latest.log").read_text(encoding="utf-8")
@@ -261,13 +269,19 @@ def main():
     parser.add_argument("--optimization", action="store_true", help="Also exercise deferred tasks, navigation budgets, rain, and unmanaged persistence.")
     parser.add_argument("--report-fixes", action="store_true", help="Also check logging, unmanaged animals, and live config reloads (implies --optimization).")
     parser.add_argument("--stress-animals", type=int, default=8, choices=range(8, 257), metavar="8..256", help="Animals in the optimization scenario (default 8).")
+    parser.add_argument("--comfort", action="store_true",
+                        help="Exercise 26.3 memory, exploration, physical completion and blocked destinations.")
     args = parser.parse_args()
+    if args.comfort:
+        args.target = args.target or [target for target in targets() if target.startswith("26.3:")]
+        if args.optimization or args.report_fixes or any(not t.startswith("26.3:") for t in args.target):
+            parser.error("--comfort is a standalone scenario for 26.3 only")
     run_id = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
     results = []
     try:
         for target in args.target or targets():
             print(f"Checking {target}...", flush=True)
-            results.append(verify(target, run_id, args.timeout, args.optimization or args.report_fixes, args.stress_animals, args.report_fixes))
+            results.append(verify(target, run_id, args.timeout, args.optimization or args.report_fixes, args.stress_animals, args.report_fixes, args.comfort))
     finally:
         report = ROOT / "build/compatibility-smoke" / run_id / "report.json"
         report.parent.mkdir(parents=True, exist_ok=True)

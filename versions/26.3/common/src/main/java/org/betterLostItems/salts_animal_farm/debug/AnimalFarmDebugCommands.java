@@ -18,7 +18,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
-import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -29,7 +28,6 @@ import org.betterLostItems.salts_animal_farm.network.OpenConfigScreenPayload;
 import org.betterLostItems.salts_animal_farm.network.RenderDebugFarmDataPayload;
 import org.betterLostItems.salts_animal_farm.platform.SaltsAnimalFarmPlatform;
 
-import java.util.Comparator;
 import java.util.List;
 
 public final class AnimalFarmDebugCommands {

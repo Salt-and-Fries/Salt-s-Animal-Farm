@@ -160,9 +160,9 @@ public final class FarmWorkScheduler {
         if (!work.advance(this)) queue.addLast(work);
     }
 
-    public static Navigation requestMove(Animal animal, Vec3 destination, double speed, boolean emergency) {
-        Navigation work = new Navigation(animal, destination, speed, emergency);
-        submit(animal, work, emergency);
+    public static Navigation requestEscape(Animal animal, Vec3 destination, double speed) {
+        Navigation work = new Navigation(animal, destination, speed);
+        submit(animal, work, true);
         return work;
     }
 
@@ -172,16 +172,14 @@ public final class FarmWorkScheduler {
         private final Object configGeneration;
         private final Vec3 destination;
         private final double speed;
-        private final boolean emergency;
         private boolean complete;
 
-        private Navigation(Animal animal, Vec3 destination, double speed, boolean emergency) {
+        private Navigation(Animal animal, Vec3 destination, double speed) {
             owner = new WeakReference<>(animal);
             level = new WeakReference<>(animal.level());
             configGeneration = Salts_animal_farm.CONFIG;
             this.destination = destination;
             this.speed = speed;
-            this.emergency = emergency;
         }
 
         public void cancel() { complete = true; }
@@ -192,7 +190,7 @@ public final class FarmWorkScheduler {
             Animal animal = owner.get();
             if (complete || animal == null || animal.level() != level.get() || configGeneration != Salts_animal_farm.CONFIG || !animal.isAlive() || animal.isRemoved()
                     || !SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal)) return complete = true;
-            if (!budget.path(emergency)) return false;
+            if (!budget.path(true)) return false;
             Path path = animal.getNavigation().createPath(net.minecraft.core.BlockPos.containing(destination), 0);
             if (path != null) animal.getNavigation().moveTo(path, speed);
             return complete = true;
@@ -214,7 +212,7 @@ public final class FarmWorkScheduler {
         FarmAnimalThreatCache.clear();
         FarmAnimalStateSender.clear();
         AnimalFarmDebugDataSender.clear();
-        FarmAnimalComfortResultCache.clear();
+        FarmComfortMemory.clear();
         ConfigPersistence.flush();
     }
 }

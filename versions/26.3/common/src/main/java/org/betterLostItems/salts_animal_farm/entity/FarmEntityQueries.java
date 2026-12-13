@@ -31,7 +31,4 @@ public final class FarmEntityQueries {
         List<T> result = new ArrayList<>(best); result.sort(order); return result;
     }
 
-    public static <T extends Entity> boolean any(Level level, Class<T> type, AABB area, Predicate<? super T> filter) {
-        return !collect(level, type, area, filter, 1).isEmpty();
-    }
 }

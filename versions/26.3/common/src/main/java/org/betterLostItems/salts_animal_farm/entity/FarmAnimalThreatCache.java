@@ -18,23 +18,29 @@ public final class FarmAnimalThreatCache {
 
     public static LivingEntity nearestVisible(Animal animal) {
         SaltsAnimalFarmConfig config = Salts_animal_farm.CONFIG;
+        if (!config.modEnabled() || config.scaryMobs().isEmpty()) return null;
         int radius = config.effectiveValues(animal.level()).hostileScareRadius();
         long tick = animal.level().getGameTime();
+        AABB bounds = animal.getBoundingBox();
         Snapshot cached = CACHE.get(animal);
-        if (cached != null && cached.tick() == tick && cached.radius() == radius && cached.dimension().equals(animal.level().dimension()) && cached.config() == config
-                && cached.bounds().equals(animal.getBoundingBox())) {
+        if (cached != null && cached.tick() == tick && cached.radius() == radius && cached.config() == config
+                && cached.dimension().equals(animal.level().dimension()) && cached.bounds().equals(bounds)) {
+            if (cached.nearest() == null) return null;
             LivingEntity threat = cached.nearest().get();
-            return threat != null && threat.isAlive() ? threat : null;
+            if (threat != null && threat.isAlive() && threat.level() == animal.level()
+                    && bounds.inflate(radius).intersects(threat.getBoundingBox())) return threat;
+            // A vanished threat does not rule out another one in the same tick.
         }
         LivingEntity nearest = null;
         double distance = Double.MAX_VALUE;
-        for (LivingEntity entity : FarmEntityQueries.collect(animal.level(), LivingEntity.class, animal.getBoundingBox().inflate(radius),
+        for (LivingEntity entity : FarmEntityQueries.collect(animal.level(), LivingEntity.class, bounds.inflate(radius),
                 entity -> entity != animal && entity.isAlive() && SaltsAnimalFarmConfigLists.isScaryMob(entity)
                         && animal.getSensing().hasLineOfSight(entity), 12)) {
             double candidate = entity.distanceToSqr(animal);
             if (candidate < distance) { nearest = entity; distance = candidate; }
         }
-        CACHE.put(animal, new Snapshot(tick, radius, animal.getBoundingBox(), animal.level().dimension(), config, new WeakReference<>(nearest)));
+        CACHE.put(animal, new Snapshot(tick, radius, bounds, animal.level().dimension(), config,
+                nearest == null ? null : new WeakReference<>(nearest)));
         return nearest;
     }
     public static void clear() { CACHE.clear(); }

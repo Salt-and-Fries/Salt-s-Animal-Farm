@@ -6,6 +6,8 @@ gradle.projectsEvaluated {
         def compile = target.tasks.register('compileOptimizationRegression', JavaCompile) {
             dependsOn(target.tasks.named('compileJava'))
             source(rootProject.file('scripts/tests/OptimizationRegression.java'))
+            def suite = target.parent.name == '26.3' ? '26.3' : 'legacy'
+            source(rootProject.file("scripts/tests/${suite}/ComfortRegression.java"))
             classpath = main.compileClasspath + main.output
             destinationDirectory.set(output)
             javaCompiler.set(target.tasks.named('compileJava', JavaCompile).get().javaCompiler)

@@ -87,6 +87,10 @@ under that directory. To check one target, use
 These are dedicated server checks. Client rendering, config screen interaction,
 and multiplayer packet handling also need in-game testing before publishing.
 
+Run `py scripts/verify-servers.py --comfort` for both 26.3 loaders. It checks
+the route to a known water source 20 blocks away, discovery beyond the local
+radius, blocked friends, removal of water, disabling memory and neutral cover.
+
 ## What The Mod Does Not Add
 
 Salt's Animal Farm intentionally does not add content objects.
@@ -170,6 +174,8 @@ Saved values include:
 - Hostile scare cooldown ticks remaining.
 - Rain exposure ticks.
 - Whether the animal is allowed to become sick.
+- On 26.3, successful comfort locations, their dimension and visit times in
+  `SaltsAnimalFarm.ComfortMemory`. Animals without memories need no extra data.
 
 New or existing animals without saved Salt's Animal Farm data are clamped into
 the current effective weight range when loaded or ticked. In default settings,
@@ -449,27 +455,35 @@ weight.
 
 Configured farm animals periodically attempt comfort tasks.
 
+On **26.3 Fabric and NeoForge**, animals can learn locations from each other.
+Each animal still needs to reach a suitable spot itself. See
+[location memory and exploration](#location-memory-and-exploration-in-263).
+Earlier targets keep their original search rules.
+
 Default timing:
 
 | Config field | Default | Meaning |
 | --- | ---: | --- |
 | `comfortTaskAverageDelayTicks` | `4000` | Average delay between normal comfort task attempts. |
 | `comfortTaskDelayJitterTicks` | `2000` | Random timing spread added around the average. |
-| `comfortSearchRadius` | `12` | Horizontal target search radius. |
+| `comfortSearchRadius` | `8` on 26.3, otherwise `12` | Local horizontal radius at each stop. Upgrades keep the configured value. |
+| `comfortMemoryRadius` | `24` | 26.3 only. Maximum distance to use a learned location, including height. Set to `0` to disable, maximum `64`. |
 | `comfortVerticalSearch` | `4` | Vertical target search range above and below the animal. |
-| `comfortSearchSamples` | `28` | Extra random target samples after deterministic search. |
-| `comfortSpaceRetargetIntervalTicks` | `40` | Minimum delay before an active space task searches for a better target. |
-| `comfortMaxPathChecksPerSearch` | `12` | Maximum pathfinding checks one comfort target search can spend before deferring. |
+| `comfortSearchSamples` | `28` | Earlier targets only. Extra random samples after deterministic search. |
+| `comfortSpaceRetargetIntervalTicks` | `40` | Interval between open-space retarget checks. On 26.3 only blocked targets are replaced. |
+| `comfortMaxPathChecksPerSearch` | `12` | On 26.3 this limits paths per local search. Earlier targets apply it per slice. |
 | `comfortPathfindingBudgetPerTick` | `64` | Shared comfort pathfinding checks allowed each server tick. |
-| `comfortOutcomeCopyRadius` | `0` | Radius in blocks for copying the same task result from the same animal type. `0` disables copying. |
+| `comfortOutcomeCopyRadius` | `0` | Earlier targets only. Radius for copying results from animals of the same type. `0` disables copying. |
 | `comfortLingerTicks` | `20` | Kept for config compatibility and read-only in the menu. Animals complete tasks immediately when the condition is met. |
 | `comfortTaskReachTimeoutTicks` | `200` | Time allowed to reach or satisfy a target. |
 | `comfortMaxTaskTicks` | `600` | Configured maximum task duration. |
 | `comfortMoveSpeed` | `1.0` | Movement speed while traveling to comfort targets. |
 
-The current effective task timeout is the smaller of
-`comfortTaskReachTimeoutTicks` and `comfortMaxTaskTicks`. With defaults, that is
-`200` ticks.
+On 26.3 the whole attempt has a `600` tick limit by default. Each walk has
+`200` ticks for up to 16 steps, with proportionally more time for longer routes
+within the overall limit. Earlier versions use the shorter timeout for the whole
+task. If a queued search runs out of time while waiting for server capacity,
+the animal can retry without losing weight.
 
 ### Comfort Scheduling
 
@@ -601,7 +615,11 @@ This is a nighttime task.
 
 The animal looks for a valid dry standing spot with water nearby.
 
-The water proximity check looks for water:
+On 26.3 an animal already in water can finish immediately. From land it needs
+exposed water beside it at foot level or one block down. Water hidden by a
+solid barrier or inside a waterlogged fence does not count.
+
+Earlier versions look for water in these places.
 
 - At the target position.
 - Below the target position.
@@ -624,25 +642,23 @@ The target must have:
 - No other living animals within the local clear area.
 - No other living mobs within the local clear area.
 
-The space task scores candidates so animals prefer moving away from a nearby
-crowd center. While the task is active, it refreshes the target periodically so
-the animal can keep looking for a better open spot if the area changes.
+On 26.3 the first reachable clear spot wins. A live occupancy check catches
+animals moving into the area. Earlier versions periodically score open spots by
+their distance from the crowd center.
 
 ### `friend`
 
 The animal looks for another living animal of the same entity type within the
 comfort search radius.
 
-When a friend is found:
+On 26.3 the animal considers up to eight nearby friends, preferring stationary
+ones. It tries the nearest side of each before trying other sides. A friend
+within 2.25 blocks can satisfy the task if a body-width sweep between them is
+clear. A fence or closed gate blocks contact. A moving friend can trigger a
+new search.
 
-- A random same-type friend is selected.
-- The animal tries to move to a valid standing spot adjacent to that friend.
-- If no adjacent standing spot works, the friend's current block can be used if
-  it is a valid standing spot.
-- If the friend moves, the target can update.
-
-The task completes when the animal is close enough to the selected friend or
-another same-type animal is nearby.
+Earlier versions choose a random friend and try an adjacent standing spot or
+the friend's block. Proximity to another same-type animal can also finish the task.
 
 ### `light`
 
@@ -654,6 +670,7 @@ This is a nighttime task.
 ### `nap`
 
 The animal looks for a valid standing spot on top of a configured soft block.
+On 26.3 its feet must actually rest on the block or carpet to finish.
 
 Default soft blocks:
 
@@ -690,9 +707,9 @@ Cover targets must be:
 - Under cover for the animal's body footprint.
 - Reachable by an exact path to the target block.
 
-Cover search prefers deeper shelter. Candidates score higher when neighboring
-positions are also covered and score lower when neighboring positions are still
-exposed to rain.
+On 26.3 the animal saves the first reachable shelter and tries one extra step
+under the roof when possible. Earlier versions score the shelter around each
+candidate.
 
 If an animal reaches an exposed edge or navigation ends before it is actually
 covered, it can retarget deeper into shelter.
@@ -717,9 +734,35 @@ blocks with empty collision shapes.
 
 ## Comfort Target Search
 
+### Location memory and exploration in 26.3
+
+1. Check the animal's current surroundings before requesting a path. Check
+   again while walking. Success requires the animal to meet the condition.
+2. Try the animal's own successful location, then up to two nearby discoveries
+   by the same species in this dimension. A personal visit lasts seven Minecraft
+   days and survives saves. Shared visits last one day in memory and clear on
+   config reload or shutdown. Sunlight and stars share a sky location. Water,
+   shade, cover, light and naps have separate locations. Space and friends use
+   live queries because the animals move.
+3. Check that each spot is loaded, usable and reachable. A removed resource
+   invalidates that location when checked. A blocked route can put the spot on
+   cooldown for that animal for 1,200 ticks. Other animals can still try it.
+   No path, success or failure passes between animals.
+4. Search nearby rings from the animal's height outward, keeping the first
+   usable path. The scheduler allows up to two path attempts per slice and
+   `comfortMaxPathChecksPerSearch` per search. A busy tick just pauses the work.
+5. If a normal search finds nothing, try up to two short exploration walks,
+   checking new ground from each stop. Walks typically cover 6–10 blocks in
+   open terrain and can be shorter in pens. A fully scanned area can be
+   skipped on the next pass. If no new area is reachable, an ordinary task
+   can fail sooner. Rain cover skips exploration and retries after 100–140
+   ticks on failure. Rain exposure is tracked separately.
+
+### Earlier versions
+
 For most tasks, the animal searches in two phases.
 
-### Deterministic Search
+#### Deterministic Search
 
 The animal scans outward from radius `1` to `comfortSearchRadius`, checking the
 outside edge of each square around the animal and the configured vertical range.
@@ -730,7 +773,7 @@ The animal only accepts a target if it:
 - Matches the selected task.
 - Has a path that can reach it.
 
-### Random Search
+#### Random Search
 
 If deterministic search fails, the animal checks `comfortSearchSamples` random
 positions inside the configured horizontal and vertical range.
@@ -749,7 +792,7 @@ type and the result must be for the same task. Distance is measured in blocks,
 including height. Fences do not block copying. Forced tasks and rain cover skip
 the lookup, and copied results cannot spread to other animals.
 
-### Special Search Rules
+#### Special Search Rules
 
 `friend`, `space`, and `cover` use specialized targeting:
 
@@ -1278,7 +1321,10 @@ screen changes apply immediately to the local instance.
 
 ## Full Default Config Values
 
-Default values:
+The example below shows the earlier targets. For a fresh 26.3 config use
+`"comfortSearchRadius": 8` and `"comfortMemoryRadius": 24`. Remove
+`comfortSearchSamples` and `comfortOutcomeCopyRadius`. Existing files are
+migrated on load and keep their configured local search radius.
 
 ```json
 {
@@ -1379,11 +1425,12 @@ Config values are sanitized on load and save.
 | `comfortTaskDelayJitterTicks` | At least `0`. |
 | `comfortSearchRadius` | At least `2`. |
 | `comfortVerticalSearch` | At least `1`. |
-| `comfortSearchSamples` | At least `4`. |
+| `comfortSearchSamples` | Earlier targets only. At least `4`. |
 | `comfortSpaceRetargetIntervalTicks` | Missing or non-positive values fall back to default; otherwise at least `10`. |
 | `comfortMaxPathChecksPerSearch` | Missing or non-positive values fall back to default; otherwise at least `1`. |
 | `comfortPathfindingBudgetPerTick` | Missing or non-positive values fall back to default; otherwise at least `8`. |
-| `comfortOutcomeCopyRadius` | Missing values fall back to default. Negative values become `0`. |
+| `comfortMemoryRadius` | 26.3 only. Missing values use `24`. Clamped to `0`–`64`. |
+| `comfortOutcomeCopyRadius` | Earlier targets only. Negative values become `0`. |
 | `comfortLingerTicks` | At least `1`. |
 | `comfortTaskReachTimeoutTicks` | At least `20`. |
 | `comfortMaxTaskTicks` | At least `20`. |
@@ -1410,7 +1457,11 @@ The config field:
 
 When enabled, the server logs verbose comfort-task diagnostics.
 
-Logged details include:
+On 26.3 each record includes the task, action, animal position, target, walks
+and retries. The goal logs state changes and outcomes, skipping individual
+candidate checks.
+
+Earlier versions include these details.
 
 - Task scheduling.
 - Forced task requests.
@@ -1524,6 +1575,11 @@ produce healthier, heavier, more valuable animals.
 
 
 ## 0.3 Optimization Pass
+
+This historical audit covers the original 0.3 implementation. For 26.3, the
+[updated comfort system](#location-memory-and-exploration-in-263) supersedes
+the outcome cache, ranked targets, occupancy snapshots and search slices
+described below. The shared scheduler limits and 3 ms soft guard still apply.
 
 All twelve version/loader variants remain in the same branch/folder layout.
 Existing farming rules, independent loot rolls, sick breeding restrictions, and
@@ -1639,6 +1695,7 @@ reflection metadata and immutable display data are the reusable pieces.
 .\gradlew.bat :1.20.1:common:optimizationRegression :1.21.1:common:optimizationRegression :1.21.11:common:optimizationRegression :26.1.2:common:optimizationRegression :26.2:common:optimizationRegression :26.3:common:optimizationRegression --init-script scripts/optimization-tests.init.gradle
 py scripts/verify-servers.py --optimization
 py scripts/verify-servers.py --optimization --target 26.3:fabric --stress-animals 64
+py scripts/verify-servers.py --comfort
 py scripts/package-release.py
 ```
 
