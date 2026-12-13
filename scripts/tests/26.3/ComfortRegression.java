@@ -13,6 +13,9 @@ final class ComfortRegression {
         admissionLimits();
         shelterBackoff();
         var defaults = SaltsAnimalFarmConfig.DEFAULT;
+        check(defaults.rainBehaviorEnabled(), "Rain should be enabled for a new farm");
+        check(!configMenuRoundTrip(OptimizationRegression.with(Map.of("enableRainBehavior", false)))
+                .rainBehaviorEnabled(), "Explicitly disabled rain behavior was lost");
         check(defaults.comfortMemoryRadius() == 24 && defaults.comfortSearchRadius() == 8, "Unexpected discovery ranges");
         var gson = new com.google.gson.Gson();
         var old = gson.toJsonTree(defaults).getAsJsonObject();

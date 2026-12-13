@@ -6,9 +6,11 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.pathfinder.Path;
 import org.betterLostItems.salts_animal_farm.Salts_animal_farm;
 import org.betterLostItems.salts_animal_farm.config.SaltsAnimalFarmConfig;
+import org.betterLostItems.salts_animal_farm.entity.AnimalWeatherComfort;
 import org.betterLostItems.salts_animal_farm.entity.FarmComfortMemory;
 import org.betterLostItems.salts_animal_farm.entity.FarmWorkScheduler;
 import org.betterLostItems.salts_animal_farm.entity.SaltsAnimalFarmConfigLists;
+import org.betterLostItems.salts_animal_farm.entity.ShelterPlaces;
 import org.betterLostItems.salts_animal_farm.entity.ai.AnimalComfortGoal.ComfortTask;
 
 import java.util.List;
@@ -30,6 +32,8 @@ final class ComfortSearch implements FarmWorkScheduler.Work {
     private int index;
     private int pathsLeft = config.comfortMaxPathChecksPerSearch();
     private boolean fromMemory;
+    private boolean checkOrigin;
+    private PerimeterCursor shelterRing;
     private BlockPos pending;
     private Animal pendingFriend;
     private BlockPos result;
@@ -48,6 +52,7 @@ final class ComfortSearch implements FarmWorkScheduler.Work {
         cursor = previousOrigin == null ? new PerimeterCursor(radius, vertical)
                 : new PerimeterCursor(radius, vertical, previousOrigin.getX() - origin.getX(),
                         previousOrigin.getY() - origin.getY(), previousOrigin.getZ() - origin.getZ());
+        checkOrigin = task == ComfortTask.COVER;
         suppressed = FarmComfortMemory.suppressed(animal, task);
         hints = useMemory ? FarmComfortMemory.candidates(animal, task, suppressed) : List.of();
     }
@@ -60,6 +65,7 @@ final class ComfortSearch implements FarmWorkScheduler.Work {
     Animal friend() { return result == null ? null : pendingFriend; }
 
     void cancel() {
+        if (task == ComfortTask.COVER && result != null) ShelterPlaces.release(animal, level, result);
         cancelled = done = true;
         result = null;
         path = null;
@@ -85,17 +91,27 @@ final class ComfortSearch implements FarmWorkScheduler.Work {
         // Give the next animal a turn even when this one has many unreachable targets.
         int slice = Math.min(pathsLeft, PATHS_PER_SLICE);
         int probes = budget.searchSliceSize();
+        boolean needRoof = task == ComfortTask.COVER || AnimalWeatherComfort.shouldAvoidRain(animal);
         for (int i = 0; i < probes && slice > 0; i++) {
             if (!budget.candidate()) return false;
             if (pending == null) {
-                if (result != null || !nextCandidate()) return done = true;
-                if (!fromMemory && (suppressed.contains(pending) || hints.contains(pending))) {
+                if (!nextCandidate()) return done = true;
+                if (!fromMemory && (suppressed.contains(pending) || (task != ComfortTask.COVER && hints.contains(pending)))) {
                     pending = null;
                     continue;
                 }
             }
+            // Open sky rules out most candidates in an uncovered pasture. Reject them
+            // before looking up block states, fluids, support, or occupants.
+            if (needRoof && !AnimalWeatherComfort.roofAtNode(animal, pending.getX(), pending.getY(), pending.getZ())) {
+                if (fromMemory && task == ComfortTask.COVER && level.isLoaded(pending)) {
+                    FarmComfortMemory.forget(animal, task, pending);
+                }
+                pending = null;
+                continue;
+            }
             // A deferred probe stays pending and is checked against the live world on resume.
-            if (!ComfortChecks.standable(animal, pending)) {
+            if (!ComfortChecks.standableGround(animal, pending)) {
                 if (fromMemory && level.hasChunksAt(pending.offset(-1, -1, -1), pending.offset(1, 2, 1))) {
                     FarmComfortMemory.suppress(animal, task, pending);
                 }
@@ -103,10 +119,18 @@ final class ComfortSearch implements FarmWorkScheduler.Work {
                 continue;
             }
             if (task == ComfortTask.SPACE && !budget.occupant()) return false;
-            if (!suitable()) {
+            // A roof and standable ground already verify cover and dry feet, head and floor.
+            if (task != ComfortTask.COVER && !suitable()) {
                 if (fromMemory) FarmComfortMemory.forget(animal, task, pending);
                 pending = null;
                 continue;
+            }
+            if (task == ComfortTask.COVER) {
+                if (!budget.occupant()) return false;
+                if (!ShelterPlaces.available(animal, pending)) {
+                    pending = null;
+                    continue; // A neighbor can move away. Keep the memory.
+                }
             }
             if (!ComfortChecks.canPlanRoute(animal) || !budget.path(false)) return false;
             pathsLeft--;
@@ -115,7 +139,7 @@ final class ComfortSearch implements FarmWorkScheduler.Work {
             pending = null;
             // The usual animal follow range is 16. Allow a longer remembered route without
             // modifying the animal's attributes or the pathfinder's visited-node budget.
-            int range = fromMemory ? (int) Math.ceil(Math.sqrt(origin.distSqr(destination))) + 8 : 0;
+            int range = fromMemory || shelterRing != null ? (int) Math.ceil(Math.sqrt(origin.distSqr(destination))) + 8 : 0;
             Path route = range > 16 ? animal.getNavigation().createPath(destination, 0, range)
                     : animal.getNavigation().createPath(destination, 0);
             if (route == null || !route.canReach() || route.getEndNode() == null
@@ -123,10 +147,10 @@ final class ComfortSearch implements FarmWorkScheduler.Work {
                 if (fromMemory) FarmComfortMemory.suppress(animal, task, destination);
                 continue;
             }
-            boolean deepen = task == ComfortTask.COVER && result == null && !fromMemory;
+            if (task == ComfortTask.COVER) ShelterPlaces.claim(animal, destination);
             result = destination;
             path = route;
-            if (!deepen || !tryDeeperCover()) return done = true;
+            return done = true;
         }
         done = pathsLeft == 0;
         return done;
@@ -138,7 +162,14 @@ final class ComfortSearch implements FarmWorkScheduler.Work {
             ComfortFriends.Target target = friends.get(index++);
             pendingFriend = target.friend();
             pending = target.pos();
-        } else if (index < hints.size()) {
+        } else if (checkOrigin) {
+            // The animal may already be under an eave with part of its body sticking out.
+            checkOrigin = false;
+            pending = origin;
+            fromMemory = hints.contains(origin);
+        } else if (task == ComfortTask.COVER && !cursor.hasNext()) {
+            return nextRememberedShelter();
+        } else if (task != ComfortTask.COVER && index < hints.size()) {
             fromMemory = true;
             pending = hints.get(index++);
         } else {
@@ -146,23 +177,48 @@ final class ComfortSearch implements FarmWorkScheduler.Work {
             if (!cursor.hasNext()) return false;
             pending = probe.set(origin.getX() + cursor.x(), origin.getY() + cursor.y(), origin.getZ() + cursor.z());
             cursor.advance();
+            if (task == ComfortTask.COVER) fromMemory = hints.contains(pending);
         }
         return true;
+    }
+
+    // A shared location is often occupied by the animal that remembered it. Try
+    // two flat rings around it, skipping overlap with the local scan and earlier hints.
+    private boolean nextRememberedShelter() {
+        int limit = config.comfortMemoryRadius();
+        while (index < hints.size()) {
+            BlockPos hint = hints.get(index);
+            if (shelterRing == null) {
+                shelterRing = new PerimeterCursor(2, 0);
+                pending = hint;
+            } else if (shelterRing.hasNext()) {
+                pending = probe.set(hint.getX() + shelterRing.x(), hint.getY(), hint.getZ() + shelterRing.z());
+                shelterRing.advance();
+            } else {
+                shelterRing = null;
+                index++;
+                continue;
+            }
+            if (origin.distSqr(pending) > limit * limit || previouslyScanned(pending)) continue;
+            fromMemory = hints.contains(pending);
+            return true;
+        }
+        return false;
+    }
+
+    private boolean previouslyScanned(BlockPos pos) {
+        int horizontal = Math.max(Math.abs(pos.getX() - origin.getX()), Math.abs(pos.getZ() - origin.getZ()));
+        int vertical = Math.abs(pos.getY() - origin.getY());
+        if (horizontal == 0 ? vertical == 0 : horizontal <= radius && vertical <= config.comfortVerticalSearch()) return true;
+        for (int i = 0; i < index; i++) {
+            BlockPos previous = hints.get(i);
+            if (previous.getY() == pos.getY() && previous.distChessboard(pos) <= 2) return true;
+        }
+        return false;
     }
 
     private boolean suitable() {
         if (task != ComfortTask.FRIEND) return ComfortChecks.matches(animal, task, pending);
         return ComfortFriends.stillNear(animal, pendingFriend, pending);
-    }
-
-    /** Keep the reachable edge as a fallback and try one more step into shelter. */
-    private boolean tryDeeperCover() {
-        int dx = result.getX() - origin.getX();
-        int dz = result.getZ() - origin.getZ();
-        if (Math.max(Math.abs(dx), Math.abs(dz)) >= radius) return false;
-        BlockPos deeper = result.offset(Integer.signum(dx), 0, Integer.signum(dz));
-        if (suppressed.contains(deeper) || hints.contains(deeper)) return false;
-        pending = deeper;
-        return true;
     }
 }

@@ -99,7 +99,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         );
         list.addBoolean(
                 "Enable Rain Behavior",
-                "Farm animals seek cover, track rain exposure, and avoid exposed rain paths while sheltered.",
+                "Animals share shelter and stay under cover. Two minutes in direct rain costs one weight point. Snow and dry biomes are exempt.",
                 values.enableRainBehavior,
                 value -> values.enableRainBehavior = value
         );

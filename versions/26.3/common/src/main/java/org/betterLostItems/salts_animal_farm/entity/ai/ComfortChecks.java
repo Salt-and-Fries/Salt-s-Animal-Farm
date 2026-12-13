@@ -34,6 +34,12 @@ final class ComfortChecks {
     }
 
     static boolean standable(Animal animal, BlockPos pos) {
+        return standableGround(animal, pos) && (!AnimalWeatherComfort.shouldAvoidRain(animal)
+                || AnimalWeatherComfort.roofAtNode(animal, pos.getX(), pos.getY(), pos.getZ()));
+    }
+
+    // The search cursor checks the roof first and shares the owner's policy across a slice.
+    static boolean standableGround(Animal animal, BlockPos pos) {
         Level level = animal.level();
         return level.isInWorldBounds(pos) && neighborhoodLoaded(level, pos)
                 && passable(level, pos) && passable(level, pos.above())
@@ -47,12 +53,7 @@ final class ComfortChecks {
         BlockPos pos = animal.blockPosition();
         return switch (task) {
             case FRIEND -> ComfortFriends.nearby(animal);
-            case COVER -> {
-                AABB box = animal.getBoundingBox();
-                yield level.hasChunksAt((int) Math.floor(box.minX), (int) Math.floor(box.minZ),
-                        (int) Math.floor(box.maxX), (int) Math.floor(box.maxZ))
-                        && AnimalWeatherComfort.isFullyCovered(animal);
-            }
+            case COVER -> AnimalWeatherComfort.state(animal) != AnimalWeatherComfort.Rain.EXPOSED;
             case NAP -> {
                 // Carpets support the animal inside its feet block. Full blocks support it from below.
                 BlockPos support = animal.getOnPos();
@@ -108,21 +109,7 @@ final class ComfortChecks {
 
     private static boolean coveredFootprint(Animal animal, BlockPos pos) {
         Level level = animal.level();
-        if (!covered(level, pos)) return false;
-        AABB box = animal.getBoundingBox();
-        double halfX = Math.max(0.05D, (box.maxX - box.minX) * 0.5D - 0.05D);
-        double halfZ = Math.max(0.05D, (box.maxZ - box.minZ) * 0.5D - 0.05D);
-        if (halfX < 0.5D && halfZ < 0.5D) return true;
-        double x = pos.getX() + 0.5D, z = pos.getZ() + 0.5D;
-        int y = pos.getY();
-        return covered(level, BlockPos.containing(x - halfX, y, z - halfZ))
-                && covered(level, BlockPos.containing(x - halfX, y, z + halfZ))
-                && covered(level, BlockPos.containing(x + halfX, y, z - halfZ))
-                && covered(level, BlockPos.containing(x + halfX, y, z + halfZ));
-    }
-
-    private static boolean covered(Level level, BlockPos pos) {
-        return level.isLoaded(pos) && !sky(level, pos) && AnimalWeatherComfort.isCoveredAt(level, pos)
+        return AnimalWeatherComfort.roofAtNode(animal, pos.getX(), pos.getY(), pos.getZ())
                 && level.getFluidState(pos).isEmpty() && level.getFluidState(pos.above()).isEmpty()
                 && level.getFluidState(pos.below()).isEmpty();
     }

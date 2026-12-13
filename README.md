@@ -92,6 +92,10 @@ the route to a known water source 20 blocks away, discovery beyond the local
 radius, blocked friends, removal of water, disabling memory, neutral cover
 and individual lines of sight to a hostile mob after reloading data packs.
 
+Run `py scripts/verify-servers.py --weather` for the separate 26.3 storm tests.
+These cover a one-block glass roof, a crowded barn, shelter memory, dry paths,
+indoor tasks, exposure, roof removal and snowy or arid biome exemptions.
+
 ## What The Mod Does Not Add
 
 Salt's Animal Farm intentionally does not add content objects.
@@ -571,6 +575,14 @@ Night is any overworld clock time outside the daytime range.
 
 ## Rain-Adjusted Comfort Task Pool
 
+On **26.3**, exposed animals put ordinary tasks on hold and look for cover.
+Once dry, the day and night choices are **nap, water and friend**. An animal
+can move between these resources under a continuous roof. Shade, sunlight,
+stars, light and space are suspended until the rain stops. Interrupted tasks
+do not count as failures. Snow and dry biomes keep their usual task pools.
+
+### Earlier versions
+
 When it is raining in a biome position that uses rain precipitation, `space` is
 removed from the random normal task pool.
 
@@ -700,8 +712,9 @@ The animal attempts `cover` when:
 - The animal's current biome position uses rain precipitation.
 - The animal is not fully covered.
 
-Cover means the animal's full body footprint is out of falling rain. The mod
-checks the center and corners of the animal's footprint.
+Cover means the animal's full body footprint is out of falling rain. On 26.3
+every column touched by the animal must have a roof above its body. Glass
+and leaves count. Earlier versions check the center and corners.
 
 Cover targets must be:
 
@@ -711,12 +724,18 @@ Cover targets must be:
 - Under cover for the animal's body footprint.
 - Reachable by an exact path to the target block.
 
-On 26.3 the animal saves the first reachable shelter and tries one extra step
-under the roof when possible. Earlier versions score the shelter around each
-candidate.
+On 26.3 animals check their own block first, then nearby rings. A free
+one-block roof can shelter one pig. A spot occupied by an animal or reserved
+by one on its way is skipped, including across species. A reachable spot is
+reserved until arrival, interruption or retargeting. Abandoned claims expire.
+Routes favor a detour around occupied spots for one second. A crowded doorway
+can still be crossed. Animals can finish walking to the center even if normal
+navigation stops short.
 
-If an animal reaches an exposed edge or navigation ends before it is actually
-covered, it can retarget deeper into shelter.
+If no local spot is free, the animal tries remembered shelters and up to two
+rings around each remembered spot within `comfortMemoryRadius`. These probes,
+occupancy checks and paths all use the shared scheduler budgets. Earlier
+versions score the shelter around each candidate.
 
 ## Valid Standing Spots
 
@@ -742,7 +761,7 @@ blocks with empty collision shapes.
 
 1. Check the animal's current surroundings before requesting a path. Check
    again while walking. Success requires the animal to meet the condition.
-2. Try the animal's own successful location, then up to two nearby discoveries
+2. For ordinary tasks, try the animal's own successful location, then up to two nearby discoveries
    by the same species in this dimension. A personal visit lasts seven Minecraft
    days and survives saves. Shared visits last one day in memory and clear on
    config reload or shutdown. Sunlight and stars share a sky location. Water,
@@ -834,15 +853,19 @@ the lookup, and copied results cannot spread to other animals.
 
 ## Rain Behavior
 
-Rain behavior is controlled by:
+New 26.3 configurations enable rain behavior by default. Existing explicit
+settings are preserved. If you previously turned it off, switch on **Enable
+Rain Behavior** in the config screen or set this value in the server config.
 
 ```json
-"enableRainBehavior": false
+"enableRainBehavior": true
 ```
+
+Earlier versions default to `false`.
 
 When enabled, configured farm animals react to rain in rain-biome positions.
 
-The behavior does not trigger:
+Animals do not start a shelter search in the following cases.
 
 - When the mod is disabled.
 - When rain behavior is disabled.
@@ -868,8 +891,10 @@ cover.
 When a configured farm animal is fully covered during rain, vanilla land
 pathfinding treats exposed rain blocks as blocked for that animal.
 
-This helps sheltered animals stay under cover instead of wandering back into the
-rain.
+On 26.3 the animal checks its whole footprint at each path node. A movement
+check also prevents diagonal shortcuts and paths planned before the storm from
+taking it out through the edge of the roof. Riders and emergency escapes take
+priority over staying dry.
 
 The rain path restriction turns off when:
 
@@ -1360,7 +1385,7 @@ screen changes apply immediately to the local instance.
 ## Full Default Config Values
 
 The example below shows the earlier targets. For a fresh 26.3 config use
-`"comfortSearchRadius": 8`, `"comfortMemoryRadius": 24`,
+`"enableRainBehavior": true`, `"comfortSearchRadius": 8`, `"comfortMemoryRadius": 24`,
 `"comfortSearchesPerChunk": 4`, `"comfortSearchesPerServer": 64` and
 `"comfortRainSearchReserve": 32`. Remove
 `comfortSearchSamples` and `comfortOutcomeCopyRadius`. Existing files are
@@ -1582,6 +1607,8 @@ Common mixin behavior:
   - Prevents sick configured farm animals from dropping experience.
 - `WalkNodeEvaluatorMixin`
   - Blocks exposed rain path nodes for sheltered configured animals during rain.
+- `ShelteredMovementMixin` (26.3)
+  - Keeps voluntary steps under shelter across corners and older paths.
 - `LivingEntitySoundAccessor`
   - Allows comfort failure feedback to use the animal's hurt sound.
 - Client renderer mixins

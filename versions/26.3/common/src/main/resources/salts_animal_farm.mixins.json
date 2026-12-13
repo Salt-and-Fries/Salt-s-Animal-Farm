@@ -8,6 +8,7 @@
     "LivingEntityLootMixin",
     "LivingEntitySoundAccessor",
     "MobMixin",
+    "ShelteredMovementMixin",
     "WalkNodeEvaluatorMixin"
   ],
   "client": [

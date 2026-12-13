@@ -105,7 +105,7 @@ public record SaltsAnimalFarmConfig(
             0.7D,
             false,
             false,
-            false,
+            true,
             false,
             4000,
             2000,

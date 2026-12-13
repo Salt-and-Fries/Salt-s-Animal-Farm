@@ -9,7 +9,9 @@ import org.betterLostItems.salts_animal_farm.Salts_animal_farm;
 import org.betterLostItems.salts_animal_farm.api.WeightedFarmAnimal;
 import org.betterLostItems.salts_animal_farm.config.SaltsAnimalFarmConfig;
 import org.betterLostItems.salts_animal_farm.entity.AnimalWeatherComfort;
+import org.betterLostItems.salts_animal_farm.entity.AnimalWeatherComfort.Rain;
 import org.betterLostItems.salts_animal_farm.entity.FarmComfortMemory;
+import org.betterLostItems.salts_animal_farm.entity.ShelterPlaces;
 import org.betterLostItems.salts_animal_farm.entity.FarmWorkScheduler;
 import org.betterLostItems.salts_animal_farm.entity.SaltsAnimalFarmConfigLists;
 
@@ -25,6 +27,8 @@ public final class AnimalComfortGoal extends Goal {
             ComfortTask.WATER, ComfortTask.FRIEND, ComfortTask.SPACE);
     private static final List<ComfortTask> NIGHT = List.of(ComfortTask.LIGHT, ComfortTask.NAP,
             ComfortTask.STARS, ComfortTask.WATER, ComfortTask.FRIEND, ComfortTask.SPACE);
+
+    private static final List<ComfortTask> RAIN = List.of(ComfortTask.NAP, ComfortTask.WATER, ComfortTask.FRIEND);
 
     private final Animal animal;
     private final WeightedFarmAnimal weighted;
@@ -67,28 +71,35 @@ public final class AnimalComfortGoal extends Goal {
         if (!SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal) || weighted.salts_animal_farm$isFrantic()
                 || animal.hurtTime > 0) return false;
         long now = animal.level().getGameTime();
-        boolean cover = AnimalWeatherComfort.shouldSeekRainCover(animal);
+        Rain rain = AnimalWeatherComfort.state(animal);
+        boolean cover = rain == Rain.EXPOSED;
+        if (rain != Rain.INACTIVE && waitingTask != null && !RAIN.contains(waitingTask)) {
+            waitingTask = null;
+            continuation = null;
+        }
         if (cover && shelterRetry == null) shelterRetry = new ShelterRetry();
         boolean coverReady = shelterRetry != null && shelterRetry.ready(animal, cover, now);
         if (!cover) nextCover = 0;
         boolean forced = weighted.salts_animal_farm$hasForcedComfortTask();
-        if (!forced && (cover ? !coverReady || now < nextCover : now < nextAttempt)) return false;
+        if (cover && (!coverReady || now < nextCover)) return false;
+        if (!cover && !forced && now < nextAttempt) return false;
         if (ComfortChecks.danger(animal)) {
             nextAttempt = nextCover = now + 20;
             return false;
         }
 
         ComfortTask requested;
-        if (forced) {
+        if (cover) {
+            requested = ComfortTask.COVER;
+        } else if (forced) {
             String name = weighted.salts_animal_farm$consumeForcedComfortTask();
             waitingTask = null;
             continuation = null;
-            requested = name == null || name.isBlank() ? pickTask() : ComfortTask.byName(name);
-            if (requested == null) return false;
-        } else if (cover) {
-            requested = ComfortTask.COVER;
+            requested = name == null || name.isBlank() ? pickTask(rain) : ComfortTask.byName(name);
+            if (requested == null || (rain == Rain.SHELTERED && requested != ComfortTask.COVER
+                    && !RAIN.contains(requested))) return false;
         } else {
-            requested = waitingTask != null ? waitingTask : pickTask();
+            requested = waitingTask != null ? waitingTask : pickTask(rain);
         }
 
         // Do not take MOVE or start a deadline while waiting. Already-satisfied
@@ -117,12 +128,10 @@ public final class AnimalComfortGoal extends Goal {
         }
     }
 
-    private ComfortTask pickTask() {
+    private ComfortTask pickTask(Rain rain) {
         long time = Math.floorMod(animal.level().getOverworldClockTime(), 24_000L);
-        List<ComfortTask> choices = time < 12_000L ? DAY : NIGHT;
-        // SPACE is last in both lists and is excluded during rain.
-        int count = choices.size() - (AnimalWeatherComfort.isRainingInRainBiome(animal) ? 1 : 0);
-        return choices.get(animal.getRandom().nextInt(count));
+        List<ComfortTask> choices = rain == Rain.SHELTERED ? RAIN : time < 12_000L ? DAY : NIGHT;
+        return choices.get(animal.getRandom().nextInt(choices.size()));
     }
 
     private void scheduleNextAttempt(long now, SaltsAnimalFarmConfig settings) {
@@ -160,9 +169,20 @@ public final class AnimalComfortGoal extends Goal {
     // job only finds a path and never moves the animal or awards a result.
     @Override
     public boolean canContinueToUse() {
-        return task != null && level == animal.level() && config == Salts_animal_farm.CONFIG
-                && !weighted.salts_animal_farm$hasForcedComfortTask()
-                && SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal) && !ComfortChecks.danger(animal);
+        if (task == null || level != animal.level() || config != Salts_animal_farm.CONFIG
+                || !SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal)) return false;
+        if (task != ComfortTask.COVER && (weighted.salts_animal_farm$hasForcedComfortTask()
+                || !weatherAllowsTask())) return false;
+        return !ComfortChecks.danger(animal);
+    }
+
+    // Rain can start mid-search or mid-walk. Interrupt neutrally, before evaluating any failure.
+    private boolean weatherAllowsTask() {
+        return switch (AnimalWeatherComfort.state(animal)) {
+            case INACTIVE -> true;
+            case EXPOSED -> false;
+            case SHELTERED -> RAIN.contains(task);
+        };
     }
 
     @Override
@@ -176,7 +196,12 @@ public final class AnimalComfortGoal extends Goal {
         reset();
     }
 
+    private void releasePlace() {
+        if (task == ComfortTask.COVER && target != null) ShelterPlaces.release(animal, level, target);
+    }
+
     private void reset() {
+        releasePlace();
         if (search != null) search.cancel();
         if (wander != null) wander.cancel();
         search = null;
@@ -208,6 +233,7 @@ public final class AnimalComfortGoal extends Goal {
         }
         if (search != null) {
             if (search.done()) consumeSearch();
+            else if (task == ComfortTask.COVER) completeHere();
         } else if (wander != null) {
             if (wander.done()) consumeWander();
         } else if (!completeHere()) {
@@ -229,12 +255,12 @@ public final class AnimalComfortGoal extends Goal {
 
     private void consumeSearch() {
         ComfortSearch completed = search;
-        search = null;
         if (completeHere()) return;
         if (!completed.valid()) {
             defer();
             return;
         }
+        search = null;
         if (completed.result() == null) {
             if (task == ComfortTask.COVER || walks >= MAX_WALKS) {
                 fail("no reachable target");
@@ -279,7 +305,9 @@ public final class AnimalComfortGoal extends Goal {
     }
 
     private boolean startRoute(Path path) {
-        if (path == null || !path.canReach() || !animal.getNavigation().moveTo(path, config.comfortMoveSpeed())) return false;
+        if (path == null || !path.canReach()) return false;
+        if (!animal.getNavigation().moveTo(path, config.comfortMoveSpeed())
+                && (task != ComfortTask.COVER || !nearShelterCenter())) return false;
         long now = level.getGameTime();
         // A cow covers about 18 blocks in the default ten seconds. Give long routes
         // proportionally more time, without extending the whole attempt.
@@ -294,7 +322,29 @@ public final class AnimalComfortGoal extends Goal {
         return task == ComfortTask.SPACE ? config.comfortSpaceRetargetIntervalTicks() : RECHECK_TICKS;
     }
 
+    private boolean nearShelterCenter() {
+        double offset = AnimalWeatherComfort.nodeOffset(animal);
+        double dx = target.getX() + offset - animal.getX(), dz = target.getZ() + offset - animal.getZ();
+        return Math.abs(animal.getY() - target.getY()) < 0.6 && dx * dx + dz * dz <= 0.81;
+    }
+
     private void followRoute(long now) {
+        // Vanilla declares arrival up to half a block early. Finish the last fraction
+        // by walking to the center, especially for a 0.9-wide animal under a 1x1 roof.
+        if (task == ComfortTask.COVER && animal.getNavigation().isDone() && now < reachDeadline
+                && nearShelterCenter()) {
+            if (now >= nextCheck) {
+                if (!validDestination()) {
+                    retarget();
+                    return;
+                }
+                nextCheck = now + RECHECK_TICKS;
+            }
+            double offset = AnimalWeatherComfort.nodeOffset(animal);
+            animal.getMoveControl().setWantedPosition(target.getX() + offset, target.getY(), target.getZ() + offset,
+                    Math.min(0.35D, config.comfortMoveSpeed()));
+            return;
+        }
         boolean stopped = animal.getNavigation().isDone() || now >= reachDeadline;
         if (exploring) {
             if (!stopped && !animal.blockPosition().equals(target)) return;
@@ -313,6 +363,7 @@ public final class AnimalComfortGoal extends Goal {
 
     private boolean validDestination() {
         if (!ComfortChecks.standable(animal, target)) return false;
+        if (task == ComfortTask.COVER && !ShelterPlaces.available(animal, target)) return false;
         if (task == ComfortTask.FRIEND) return ComfortFriends.stillNear(animal, friend, target);
         if (ComfortChecks.matches(animal, task, target)) return true;
         // A resource can disappear after we have already started walking.
@@ -321,7 +372,9 @@ public final class AnimalComfortGoal extends Goal {
     }
 
     private void retarget() {
-        FarmComfortMemory.suppress(animal, task, target);
+        releasePlace();
+        // A full shelter is temporary. Do not blacklist it for the normal memory cooldown.
+        if (task != ComfortTask.COVER) FarmComfortMemory.suppress(animal, task, target);
         if (retargets++ >= MAX_RETARGETS) {
             fail("destination unreachable");
             return;
