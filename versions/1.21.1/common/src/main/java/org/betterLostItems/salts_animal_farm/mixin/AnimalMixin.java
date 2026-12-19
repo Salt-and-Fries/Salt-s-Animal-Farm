@@ -13,6 +13,7 @@ import org.betterLostItems.salts_animal_farm.Salts_animal_farm;
 import org.betterLostItems.salts_animal_farm.api.WeightedFarmAnimal;
 import org.betterLostItems.salts_animal_farm.config.SaltsAnimalFarmConfig;
 import org.betterLostItems.salts_animal_farm.entity.AnimalWeatherComfort;
+import org.betterLostItems.salts_animal_farm.entity.FarmComfortMemory;
 import org.betterLostItems.salts_animal_farm.entity.SaltsAnimalFarmConfigLists;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -84,6 +85,20 @@ public abstract class AnimalMixin implements WeightedFarmAnimal {
     private boolean salts_animal_farm$hasFarmData;
     @Unique
     private boolean salts_animal_farm$hadSickModifier;
+    @Unique
+    private FarmComfortMemory salts_animal_farm$memory;
+
+    @Override
+    public FarmComfortMemory salts_animal_farm$comfortMemory(boolean create) {
+        Animal animal = (Animal) (Object) this;
+        if (salts_animal_farm$memory != null && !salts_animal_farm$memory.belongsTo(animal.level())) {
+            salts_animal_farm$memory = null;
+        }
+        if (create && salts_animal_farm$memory == null) {
+            salts_animal_farm$memory = new FarmComfortMemory(animal.level());
+        }
+        return salts_animal_farm$memory;
+    }
 
     @Inject(method = "addAdditionalSaveData", at = @At("TAIL"))
     private void salts_animal_farm$saveWeightData(CompoundTag tag, CallbackInfo ci) {
@@ -104,12 +119,15 @@ public abstract class AnimalMixin implements WeightedFarmAnimal {
         data.putInt(RAIN_EXPOSURE_TICKS, salts_animal_farm$getRainExposureTicks());
         data.putBoolean(CAN_BECOME_SICK, salts_animal_farm$canBecomeSick());
         data.putBoolean(BRED, salts_animal_farm$wasBred());
+        FarmComfortMemory memory = salts_animal_farm$comfortMemory(false);
+        if (memory != null) memory.save(data, ((Animal) (Object) this).level());
         tag.put(SALTS_ANIMAL_FARM_DATA, data);
     }
 
     @Inject(method = "readAdditionalSaveData", at = @At("TAIL"))
     private void salts_animal_farm$readWeightData(CompoundTag tag, CallbackInfo ci) {
         CompoundTag data = tag.getCompound(SALTS_ANIMAL_FARM_DATA);
+        salts_animal_farm$memory = FarmComfortMemory.load(data, ((Animal) (Object) this).level());
         salts_animal_farm$hasFarmData = tag.contains(SALTS_ANIMAL_FARM_DATA);
         boolean canBecomeSick = data.getBoolean(CAN_BECOME_SICK);
         salts_animal_farm$setBred(data.contains(BRED) ? data.getBoolean(BRED) : canBecomeSick);
@@ -290,6 +308,11 @@ public abstract class AnimalMixin implements WeightedFarmAnimal {
     @Override
     public void salts_animal_farm$forceComfortTask(String taskName) {
         salts_animal_farm$forcedComfortTask = taskName == null ? "" : taskName;
+    }
+
+    @Override
+    public boolean salts_animal_farm$hasForcedComfortTask() {
+        return salts_animal_farm$forcedComfortTask != null;
     }
 
     @Override

@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "salts_animal_farm",
+  "version": "${version}",
+  "name": "Salt's Animal Farm",
+  "description": "Adds farm animal comfort tasks, weather reactions, fear responses, weight-based loot, and debug tools. Original idea by u/Axoladdy. Malnutrition textures by Magex.ya.",
+  "authors": [],
+  "contributors": ["Magex.ya (malnutrition textures)"],
+  "contact": {},
+  "license": "MIT",
+  "icon": "icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "fabric-datagen": [
+      "org.betterLostItems.salts_animal_farm.fabric.SaltsAnimalFarmDataGenerator"
+    ],
+    "client": [
+      "org.betterLostItems.salts_animal_farm.fabric.SaltsAnimalFarmFabricClient"
+    ],
+    "main": [
+      "org.betterLostItems.salts_animal_farm.fabric.SaltsAnimalFarmFabric"
+    ],
+    "modmenu": [
+      "org.betterLostItems.salts_animal_farm.fabric.SaltsAnimalFarmModMenu"
+    ]
+  },
+  "mixins": [
+    "salts_animal_farm.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=${fabric_loader_version}",
+    "fabric-api": "*",
+    "minecraft": "${minecraft_version}",
+    "java": ">=${java_version}"
+  },
+  "suggests": {
+    "modmenu": "*"
+  }
+}

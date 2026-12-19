@@ -1,5 +1,7 @@
 package org.betterLostItems.salts_animal_farm.neoforge;
 
+import net.neoforged.neoforge.event.TagsUpdatedEvent;
+import org.betterLostItems.salts_animal_farm.entity.SaltsAnimalFarmConfigLists;
 import org.betterLostItems.salts_animal_farm.FarmParticles;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import net.minecraft.core.registries.Registries;
@@ -65,6 +67,11 @@ public final class SaltsAnimalFarmNeoForge {
     }
 
     private static void registerEvents() {
+        NeoForge.EVENT_BUS.addListener((TagsUpdatedEvent event) -> {
+            if (event.shouldUpdateStaticData()) {
+                SaltsAnimalFarmConfigLists.onTagsLoaded(event.getUpdateCause() == TagsUpdatedEvent.UpdateCause.CLIENT_PACKET_RECEIVED);
+            }
+        });
         NeoForge.EVENT_BUS.addListener(SaltsAnimalFarmNeoForge::onRegisterCommands);
         NeoForge.EVENT_BUS.addListener(SaltsAnimalFarmNeoForge::onServerTick);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStoppedEvent event) -> org.betterLostItems.salts_animal_farm.entity.FarmWorkScheduler.onServerStopped(event.getServer()));

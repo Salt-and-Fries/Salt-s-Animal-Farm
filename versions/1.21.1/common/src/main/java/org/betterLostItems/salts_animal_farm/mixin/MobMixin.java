@@ -3,11 +3,9 @@ package org.betterLostItems.salts_animal_farm.mixin;
 import org.betterLostItems.salts_animal_farm.entity.SaltsAnimalFarmConfigLists;
 
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
 import net.minecraft.world.entity.animal.Animal;
-import net.minecraft.world.level.Level;
 import org.betterLostItems.salts_animal_farm.entity.FarmAnimalGoals;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;

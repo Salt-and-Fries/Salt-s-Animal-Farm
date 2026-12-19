@@ -4,6 +4,11 @@ pluginManagement {
             name = "Prism"
             url = uri("https://maven.leclowndu93150.dev/releases")
         }
+        maven {
+            name = "GTNH"
+            url = uri("https://nexus.gtnewhorizons.com/repository/public/")
+            content { includeGroup("com.gtnewhorizons") }
+        }
         gradlePluginPortal()
         mavenCentral()
         maven {
@@ -23,12 +28,17 @@ pluginManagement {
 
 plugins {
     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
-    id("dev.prism.settings") version "0.6.4"
+    id("dev.prism.settings") version "0.7.1"
 }
 
 rootProject.name = "Salts Animal Farm"
 
 prism {
+    version("26.4.1") {
+        common()
+        fabric()
+        neoforge()
+    }
     version("26.3") {
         common()
         fabric()

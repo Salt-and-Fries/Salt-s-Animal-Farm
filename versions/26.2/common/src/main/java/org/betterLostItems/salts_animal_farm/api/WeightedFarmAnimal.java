@@ -1,8 +1,11 @@
 package org.betterLostItems.salts_animal_farm.api;
 
 import org.betterLostItems.salts_animal_farm.config.SaltsAnimalFarmConfig;
+import org.betterLostItems.salts_animal_farm.entity.FarmComfortMemory;
 
 public interface WeightedFarmAnimal {
+    FarmComfortMemory salts_animal_farm$comfortMemory(boolean create);
+
     int salts_animal_farm$getWeight();
 
     void salts_animal_farm$setWeight(int weight);
@@ -48,6 +51,8 @@ public interface WeightedFarmAnimal {
     void salts_animal_farm$setRainExposureTicks(int ticks);
 
     void salts_animal_farm$forceComfortTask(String taskName);
+
+    boolean salts_animal_farm$hasForcedComfortTask();
 
     String salts_animal_farm$consumeForcedComfortTask();
 

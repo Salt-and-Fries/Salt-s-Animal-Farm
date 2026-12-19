@@ -4,6 +4,8 @@ Current mod version: **0.3.1**.
 
 Idea created by Reddit user [u/Axoladdy](https://www.reddit.com/user/Axoladdy/).
 
+Malnutrition textures by **Magex.ya**.
+
 Salt's Animal Farm is a vanilla-plus farm animal behavior mod. It does not add new
 blocks, items, entities, recipes, biomes, dimensions, or loot tables. Instead, it
 changes how configured farm animals behave, how they react to their environment,
@@ -23,6 +25,9 @@ The mod is built around a simple loop:
 
 The project currently defines builds for:
 
+- Minecraft `26.4.1`
+  - Fabric Loader `0.20.1` with Fabric API `0.170.0+26.4.1` (optional Mod Menu `22.0.0-rc.3`)
+  - NeoForge `26.4.1.3-beta`
 - Minecraft `26.3`
   - Fabric
   - NeoForge
@@ -47,7 +52,7 @@ in Mod Menu when a matching Mod Menu version is installed. The screen is bundled
 with this mod; Cloth Config and YACL are not required. Forge and NeoForge expose
 the same screen through their mod lists.
 
-All twelve loader targets live on the same branch under `versions/<minecraft-version>/`.
+All fourteen loader targets live on the same branch under `versions/<minecraft-version>/`.
 Each version has its own `common` gameplay sources and loader-specific sources.
 Gameplay changes must be ported to each version's common sources.
 
@@ -61,6 +66,8 @@ Java toolchains needed for older Minecraft versions.
 .\gradlew.bat build
 
 # Build one version and loader.
+.\gradlew.bat :26.4.1:fabric:build
+.\gradlew.bat :26.4.1:neoforge:build
 .\gradlew.bat :26.3:fabric:build
 .\gradlew.bat :26.3:neoforge:build
 .\gradlew.bat :26.2:fabric:build
@@ -82,17 +89,17 @@ saved weight data, entity tag matching, sick animal loot suppression, and
 weighted healthy loot.
 Existing development worlds are not used. Logs and a JSON report are retained
 under that directory. To check one target, use
-`py scripts/verify-servers.py --target 26.3:neoforge`.
+`py scripts/verify-servers.py --target 26.4.1:neoforge`.
 
 These are dedicated server checks. Client rendering, config screen interaction,
 and multiplayer packet handling also need in-game testing before publishing.
 
-Run `py scripts/verify-servers.py --comfort` for both 26.3 loaders. It checks
+Run `py scripts/verify-servers.py --comfort` for all fourteen builds. It checks
 the route to a known water source 20 blocks away, discovery beyond the local
 radius, blocked friends, removal of water, disabling memory, neutral cover
 and individual lines of sight to a hostile mob after reloading data packs.
 
-Run `py scripts/verify-servers.py --weather` for the separate 26.3 storm tests.
+Run `py scripts/verify-servers.py --weather` for the separate storm tests.
 These cover a one-block glass roof, a crowded barn, shelter memory, dry paths,
 indoor tasks, exposure, roof removal and snowy or arid biome exemptions.
 
@@ -179,7 +186,7 @@ Saved values include:
 - Hostile scare cooldown ticks remaining.
 - Rain exposure ticks.
 - Whether the animal is allowed to become sick.
-- On 26.3, successful comfort locations, their dimension and visit times in
+- Successful comfort locations, their dimension and visit times in
   `SaltsAnimalFarm.ComfortMemory`. Animals without memories need no extra data.
 
 New or existing animals without saved Salt's Animal Farm data are clamped into
@@ -460,10 +467,9 @@ weight.
 
 Configured farm animals periodically attempt comfort tasks.
 
-On **26.3 Fabric and NeoForge**, animals can learn locations from each other.
+Animals can learn locations from each other on every supported loader and version.
 Each animal still needs to reach a suitable spot itself. See
-[location memory and exploration](#location-memory-and-exploration-in-263).
-Earlier targets keep their original search rules.
+[location memory and exploration](#location-memory-and-exploration).
 
 Default timing:
 
@@ -471,27 +477,24 @@ Default timing:
 | --- | ---: | --- |
 | `comfortTaskAverageDelayTicks` | `4000` | Average delay between normal comfort task attempts. |
 | `comfortTaskDelayJitterTicks` | `2000` | Random timing spread added around the average. |
-| `comfortSearchRadius` | `8` on 26.3, otherwise `12` | Local horizontal radius at each stop. Upgrades keep the configured value. |
-| `comfortMemoryRadius` | `24` | 26.3 only. Maximum distance to use a learned location, including height. Set to `0` to disable, maximum `64`. |
+| `comfortSearchRadius` | `8` | Local horizontal radius at each stop. Upgrades keep the configured value. |
+| `comfortMemoryRadius` | `24` | Maximum distance to use a learned location, including height. Set to `0` to disable, maximum `64`. |
 | `comfortVerticalSearch` | `4` | Vertical target search range above and below the animal. |
-| `comfortSearchSamples` | `28` | Earlier targets only. Extra random samples after deterministic search. |
-| `comfortSpaceRetargetIntervalTicks` | `40` | Interval between open-space retarget checks. On 26.3 only blocked targets are replaced. |
-| `comfortMaxPathChecksPerSearch` | `12` | On 26.3 this limits paths per local search. Earlier targets apply it per slice. |
+| `comfortSpaceRetargetIntervalTicks` | `40` | Interval between open-space retarget checks. Only blocked targets are replaced. |
+| `comfortMaxPathChecksPerSearch` | `12` | Maximum paths to try per local search. |
 | `comfortPathfindingBudgetPerTick` | `64` | Shared comfort pathfinding checks allowed each server tick. |
-| `comfortSearchesPerChunk` | `4` | 26.3 only. Active ordinary searches per starting chunk. |
-| `comfortSearchesPerServer` | `64` | 26.3 only. Active ordinary searches across all dimensions. |
-| `comfortRainSearchReserve` | `32` | 26.3 only. Extra search slots for rain cover. |
-| `comfortOutcomeCopyRadius` | `0` | Earlier targets only. Radius for copying results from animals of the same type. `0` disables copying. |
+| `comfortSearchesPerChunk` | `4` | Active ordinary searches per starting chunk. |
+| `comfortSearchesPerServer` | `64` | Active ordinary searches across all dimensions. |
+| `comfortRainSearchReserve` | `32` | Extra search slots for rain cover. |
 | `comfortLingerTicks` | `20` | Kept for config compatibility and read-only in the menu. Animals complete tasks immediately when the condition is met. |
 | `comfortTaskReachTimeoutTicks` | `200` | Time allowed to reach or satisfy a target. |
 | `comfortMaxTaskTicks` | `600` | Configured maximum task duration. |
 | `comfortMoveSpeed` | `1.0` | Movement speed while traveling to comfort targets. |
 
-On 26.3 the whole attempt has a `600` tick limit by default. Each walk has
+The whole attempt has a `600` tick limit by default. Each walk has
 `200` ticks for up to 16 steps, with proportionally more time for longer routes
-within the overall limit. Earlier versions use the shorter timeout for the whole
-task. If a queued search runs out of time while waiting for server capacity,
-the animal can retry without losing weight.
+within the overall limit. If a queued search runs out of time while waiting
+for server capacity, the animal can retry without losing weight.
 
 ### Comfort Scheduling
 
@@ -575,34 +578,11 @@ Night is any overworld clock time outside the daytime range.
 
 ## Rain-Adjusted Comfort Task Pool
 
-On **26.3**, exposed animals put ordinary tasks on hold and look for cover.
+Exposed animals put ordinary tasks on hold and look for cover.
 Once dry, the day and night choices are **nap, water and friend**. An animal
 can move between these resources under a continuous roof. Shade, sunlight,
 stars, light and space are suspended until the rain stops. Interrupted tasks
 do not count as failures. Snow and dry biomes keep their usual task pools.
-
-### Earlier versions
-
-When it is raining in a biome position that uses rain precipitation, `space` is
-removed from the random normal task pool.
-
-Day rain pool:
-
-- `shade`
-- `sunlight`
-- `water`
-- `friend`
-
-Night rain pool:
-
-- `light`
-- `nap`
-- `stars`
-- `water`
-- `friend`
-
-This prevents animals from punishing themselves for crowding under shelter during
-bad weather.
 
 ## Individual Comfort Tasks
 
@@ -631,20 +611,9 @@ This is a nighttime task.
 
 The animal looks for a valid dry standing spot with water nearby.
 
-On 26.3 an animal already in water can finish immediately. From land it needs
+An animal already in water can finish immediately. From land it needs
 exposed water beside it at foot level or one block down. Water hidden by a
 solid barrier or inside a waterlogged fence does not count.
-
-Earlier versions look for water in these places.
-
-- At the target position.
-- Below the target position.
-- In a horizontal neighbor block.
-- One block below a horizontal neighbor block.
-
-The animal still needs a dry standing spot, so accepted targets are effectively
-dry shoreline-style spots with water beside them or just below a neighboring
-shoreline block.
 
 ### `space`
 
@@ -658,23 +627,19 @@ The target must have:
 - No other living animals within the local clear area.
 - No other living mobs within the local clear area.
 
-On 26.3 the first reachable clear spot wins. A live occupancy check catches
-animals moving into the area. Earlier versions periodically score open spots by
-their distance from the crowd center.
+The first reachable clear spot wins. A live occupancy check catches
+animals moving into the area.
 
 ### `friend`
 
 The animal looks for another living animal of the same entity type within the
 comfort search radius.
 
-On 26.3 the animal considers up to eight nearby friends, preferring stationary
+The animal considers up to eight nearby friends, preferring stationary
 ones. It tries the nearest side of each before trying other sides. A friend
 within 2.25 blocks can satisfy the task if a body-width sweep between them is
 clear. A fence or closed gate blocks contact. A moving friend can trigger a
 new search.
-
-Earlier versions choose a random friend and try an adjacent standing spot or
-the friend's block. Proximity to another same-type animal can also finish the task.
 
 ### `light`
 
@@ -686,7 +651,7 @@ This is a nighttime task.
 ### `nap`
 
 The animal looks for a valid standing spot on top of a configured soft block.
-On 26.3 its feet must actually rest on the block or carpet to finish.
+Its feet must actually rest on the block or carpet to finish.
 
 Default soft blocks:
 
@@ -712,9 +677,9 @@ The animal attempts `cover` when:
 - The animal's current biome position uses rain precipitation.
 - The animal is not fully covered.
 
-Cover means the animal's full body footprint is out of falling rain. On 26.3
-every column touched by the animal must have a roof above its body. Glass
-and leaves count. Earlier versions check the center and corners.
+Cover means the animal's full body footprint is out of falling rain.
+Every column touched by the animal must have a roof above its body. Glass
+and leaves count.
 
 Cover targets must be:
 
@@ -724,7 +689,7 @@ Cover targets must be:
 - Under cover for the animal's body footprint.
 - Reachable by an exact path to the target block.
 
-On 26.3 animals check their own block first, then nearby rings. A free
+Animals check their own block first, then nearby rings. A free
 one-block roof can shelter one pig. A spot occupied by an animal or reserved
 by one on its way is skipped, including across species. A reachable spot is
 reserved until arrival, interruption or retargeting. Abandoned claims expire.
@@ -734,8 +699,7 @@ navigation stops short.
 
 If no local spot is free, the animal tries remembered shelters and up to two
 rings around each remembered spot within `comfortMemoryRadius`. These probes,
-occupancy checks and paths all use the shared scheduler budgets. Earlier
-versions score the shelter around each candidate.
+occupancy checks and paths all use the shared scheduler budgets.
 
 ## Valid Standing Spots
 
@@ -757,7 +721,7 @@ blocks with empty collision shapes.
 
 ## Comfort Target Search
 
-### Location memory and exploration in 26.3
+### Location memory and exploration
 
 1. Check the animal's current surroundings before requesting a path. Check
    again while walking. Success requires the animal to meet the condition.
@@ -781,7 +745,7 @@ blocks with empty collision shapes.
    can fail sooner. Rain cover skips exploration. Rain exposure is tracked
    separately.
 
-### Large farms in 26.3
+### Large farms
 
 An animal that is already comfortable can finish immediately. If it needs to
 search and no slot is available, it keeps its task and can continue normal
@@ -808,60 +772,15 @@ Use `/animalfarm performance` to see active searches, the shelter subset and
 the busiest chunk, alongside peak counts and the existing work budgets.
 Animals waiting outside the search queue are excluded from these counts.
 
-### Earlier versions
-
-For most tasks, the animal searches in two phases.
-
-#### Deterministic Search
-
-The animal scans outward from radius `1` to `comfortSearchRadius`, checking the
-outside edge of each square around the animal and the configured vertical range.
-
-The animal only accepts a target if it:
-
-- Is a valid standing spot.
-- Matches the selected task.
-- Has a path that can reach it.
-
-#### Random Search
-
-If deterministic search fails, the animal checks `comfortSearchSamples` random
-positions inside the configured horizontal and vertical range.
-
-The same validity, task match, and path checks apply.
-
-If a comfort search reaches its per-search path cap or the shared per-tick
-pathfinding budget, the animal defers the attempt briefly instead of recording a
-comfort failure.
-
-Animals first check whether their current spot already meets the task requirement.
-If it does, their own success takes priority. With `comfortOutcomeCopyRadius` above
-`0`, a scheduled task can otherwise use the nearest matching animal's latest direct
-success or failure from the past 6,000 ticks. Both animals must be the same entity
-type and the result must be for the same task. Distance is measured in blocks,
-including height. Fences do not block copying. Forced tasks and rain cover skip
-the lookup, and copied results cannot spread to other animals.
-
-#### Special Search Rules
-
-`friend`, `space`, and `cover` use specialized targeting:
-
-- `friend` searches for same-type animals and tries to stand adjacent to one.
-- `space` scores reachable open spots and prefers moving away from crowds.
-- `cover` scores fully covered targets and prefers deeper shelter with exact
-  reachable paths.
-
 ## Rain Behavior
 
-New 26.3 configurations enable rain behavior by default. Existing explicit
+New configurations enable rain behavior by default. Existing explicit
 settings are preserved. If you previously turned it off, switch on **Enable
 Rain Behavior** in the config screen or set this value in the server config.
 
 ```json
 "enableRainBehavior": true
 ```
-
-Earlier versions default to `false`.
 
 When enabled, configured farm animals react to rain in rain-biome positions.
 
@@ -891,7 +810,7 @@ cover.
 When a configured farm animal is fully covered during rain, vanilla land
 pathfinding treats exposed rain blocks as blocked for that animal.
 
-On 26.3 the animal checks its whole footprint at each path node. A movement
+The animal checks its whole footprint at each path node. A movement
 check also prevents diagonal shortcuts and paths planned before the storm from
 taking it out through the edge of the roof. Riders and emergency escapes take
 priority over staying dry.
@@ -938,7 +857,7 @@ unchanged, including intentionally configured arthropods or bees.
 
 Animals periodically scan for visible scary mobs.
 
-On 26.3, animals in the same 8×8×8 area can share a nearby candidate list for
+Animals in the same 8×8×8 area can share a nearby candidate list for
 one tick. Each animal checks its own range and line of sight. Comfort and rain
 logic can reuse a clear result for 10–20 ticks, staggered by animal ID. Moving
 two blocks or more forces a new check. Scheduled flight scans still require a
@@ -1123,12 +1042,20 @@ skins, including variants with distinct textures. For example, a cow skin at
 `minecraft:textures/entity/cow/cow.png` uses `entity/cow/cow_sick.png`.
 A temperate calf on 26.x uses `entity/cow/cow_temperate_baby_sick.png`.
 
-Minecraft 26.3 includes malnutrition skins for all three adult cow, pig and
-chicken variants, all eight adult rabbit skins and adult sheep. Sheep have
-separate `sheep_sick.png`, `sheep_wool_sick.png` and
-`sheep_wool_undercoat_sick.png` files under `entity/sheep/`. Shearing and
-dye colors still work. Babies and mooshrooms keep their usual appearance
+All builds include Magex.ya's malnutrition artwork for cows, pigs, chickens,
+sheep and the eight rabbit skins. Shearing and dye colors still work.
+Mooshrooms and babies with distinct textures keep their usual appearance
 unless a resource pack supplies matching sick skins.
+
+| Minecraft | Bundled textures | Model differences |
+| --- | ---: | --- |
+| 26.x | 20 | Three climate variants per cow, pig and chicken, plus sheep wool and undercoat |
+| 1.21.11 | 20 | Climate-first filenames and the classic rabbit layout |
+| 1.21.1 and 1.20.1 | 13 | One cow, pig and chicken variant each, classic rabbits and a single sheep fur layer |
+
+The editable originals live in `shared/assets/salts_animal_farm/textures/entity/`.
+Gradle runs `scripts/LegacyAnimalArt.java` to adapt the art for older models
+during the build. Clients do no conversion work for these skins.
 
 | Particle | PNG path relative to the textures folder | Default sprite |
 | --- | --- | --- |
@@ -1390,12 +1317,9 @@ screen changes apply immediately to the local instance.
 
 ## Full Default Config Values
 
-The example below shows the earlier targets. For a fresh 26.3 config use
-`"enableRainBehavior": true`, `"comfortSearchRadius": 8`, `"comfortMemoryRadius": 24`,
-`"comfortSearchesPerChunk": 4`, `"comfortSearchesPerServer": 64` and
-`"comfortRainSearchReserve": 32`. Remove
-`comfortSearchSamples` and `comfortOutcomeCopyRadius`. Existing files are
-migrated on load and keep their configured local search radius.
+Upgrades preserve the configured local search radius and explicit rain setting.
+The old `comfortSearchSamples` and `comfortOutcomeCopyRadius` settings are
+retired. Missing memory and scheduler settings use the defaults below.
 
 ```json
 {
@@ -1441,16 +1365,18 @@ migrated on load and keep their configured local search radius.
   "allowNonBredAnimalsToBecomeSick": false,
   "onlyBredAnimalsUseWeightAndComfort": false,
   "showWeightOnRightClick": false,
-  "enableRainBehavior": false,
+  "enableRainBehavior": true,
   "comfortTaskAverageDelayTicks": 4000,
   "comfortTaskDelayJitterTicks": 2000,
-  "comfortSearchRadius": 12,
+  "comfortSearchRadius": 8,
   "comfortVerticalSearch": 4,
-  "comfortSearchSamples": 28,
   "comfortSpaceRetargetIntervalTicks": 40,
   "comfortMaxPathChecksPerSearch": 12,
   "comfortPathfindingBudgetPerTick": 64,
-  "comfortOutcomeCopyRadius": 0,
+  "comfortSearchesPerChunk": 4,
+  "comfortSearchesPerServer": 64,
+  "comfortRainSearchReserve": 32,
+  "comfortMemoryRadius": 24,
   "comfortLingerTicks": 20,
   "comfortTaskReachTimeoutTicks": 200,
   "comfortMaxTaskTicks": 600,
@@ -1496,15 +1422,13 @@ Config values are sanitized on load and save.
 | `comfortTaskDelayJitterTicks` | At least `0`. |
 | `comfortSearchRadius` | At least `2`. |
 | `comfortVerticalSearch` | At least `1`. |
-| `comfortSearchSamples` | Earlier targets only. At least `4`. |
 | `comfortSpaceRetargetIntervalTicks` | Missing or non-positive values fall back to default; otherwise at least `10`. |
 | `comfortMaxPathChecksPerSearch` | Missing or non-positive values fall back to default; otherwise at least `1`. |
 | `comfortPathfindingBudgetPerTick` | Missing or non-positive values fall back to default; otherwise at least `8`. |
-| `comfortMemoryRadius` | 26.3 only. Missing values use `24`. Clamped to `0`–`64`. |
-| `comfortSearchesPerChunk` | 26.3 only. Range 1–64. Missing or nonpositive values use 4. |
-| `comfortSearchesPerServer` | 26.3 only. Range 1–512. Missing or nonpositive values use 64. |
-| `comfortRainSearchReserve` | 26.3 only. Range 1–256. Missing or nonpositive values use 32. |
-| `comfortOutcomeCopyRadius` | Earlier targets only. Negative values become `0`. |
+| `comfortMemoryRadius` | Missing values use `24`. Clamped to `0`–`64`. |
+| `comfortSearchesPerChunk` | Range 1–64. Missing or nonpositive values use 4. |
+| `comfortSearchesPerServer` | Range 1–512. Missing or nonpositive values use 64. |
+| `comfortRainSearchReserve` | Range 1–256. Missing or nonpositive values use 32. |
 | `comfortLingerTicks` | At least `1`. |
 | `comfortTaskReachTimeoutTicks` | At least `20`. |
 | `comfortMaxTaskTicks` | At least `20`. |
@@ -1531,26 +1455,9 @@ The config field:
 
 When enabled, the server logs verbose comfort-task diagnostics.
 
-On 26.3 each record includes the task, action, animal position, target, walks
+Each record includes the task, action, animal position, target, walks
 and retries. The goal logs state changes and outcomes, skipping individual
 candidate checks.
-
-Earlier versions include these details.
-
-- Task scheduling.
-- Forced task requests.
-- Task selection.
-- Target search candidates.
-- Why candidates were accepted or rejected.
-- Standing spot checks.
-- Task condition checks.
-- Pathing success or failure.
-- Task ticking.
-- Completion reasons.
-- Failure reasons.
-- Rain cover retargeting.
-- Space retargeting.
-- Friend retargeting.
 
 Diagnostics are built lazily after a shared limit of 64 messages per server tick
 and skip unloaded chunk neighborhoods. Search work also has shared per-tick
@@ -1613,7 +1520,7 @@ Common mixin behavior:
   - Prevents sick configured farm animals from dropping experience.
 - `WalkNodeEvaluatorMixin`
   - Blocks exposed rain path nodes for sheltered configured animals during rain.
-- `ShelteredMovementMixin` (26.3)
+- `ShelteredMovementMixin`
   - Keeps voluntary steps under shelter across corners and older paths.
 - `LivingEntitySoundAccessor`
   - Allows comfort failure feedback to use the animal's hurt sound.
@@ -1652,12 +1559,12 @@ produce healthier, heavier, more valuable animals.
 
 ## 0.3 Optimization Pass
 
-This historical audit covers the original 0.3 implementation. For 26.3, the
-[updated comfort system](#location-memory-and-exploration-in-263) supersedes
+This historical audit covers the original 0.3 implementation. On every supported version the
+[updated comfort system](#location-memory-and-exploration) supersedes
 the outcome cache, ranked targets, occupancy snapshots and search slices
 described below. The shared scheduler limits and 3 ms soft guard still apply.
 
-All twelve version/loader variants remain in the same branch/folder layout.
+All fourteen version/loader variants remain in the same branch/folder layout.
 Existing farming rules, independent loot rolls, sick breeding restrictions, and
 rain exposure accounting are preserved. Outcome copying remains opt-in and off by
 default. Cosmetic/debug rates and diagnostic permissions changed as described below.
@@ -1768,9 +1675,9 @@ reflection metadata and immutable display data are the reusable pieces.
 
 ```powershell
 .\gradlew.bat build
-.\gradlew.bat :1.20.1:common:optimizationRegression :1.21.1:common:optimizationRegression :1.21.11:common:optimizationRegression :26.1.2:common:optimizationRegression :26.2:common:optimizationRegression :26.3:common:optimizationRegression --init-script scripts/optimization-tests.init.gradle
+.\gradlew.bat :1.20.1:common:optimizationRegression :1.21.1:common:optimizationRegression :1.21.11:common:optimizationRegression :26.1.2:common:optimizationRegression :26.2:common:optimizationRegression :26.3:common:optimizationRegression :26.4.1:common:optimizationRegression --init-script scripts/optimization-tests.init.gradle
 py scripts/verify-servers.py --optimization
-py scripts/verify-servers.py --optimization --target 26.3:fabric --stress-animals 64
+py scripts/verify-servers.py --optimization --target 26.4.1:fabric --stress-animals 64
 py scripts/verify-servers.py --comfort
 py scripts/package-release.py
 ```
@@ -1785,7 +1692,7 @@ path admission, SPACE occupancy work, rain accounting, and unmanaged/old NBT sta
 Reports and console logs remain under `build/compatibility-smoke/`.
 
 Use the matching jar from `build/Salts-Animal-Farm-0.3.1-all-versions.zip`. Its manifest
-records all twelve jar hashes and metadata versions. Install one variant per game
+records all fourteen jar hashes and metadata versions. Install one variant per game
 instance. Client visual layout, multiplayer tracking latency, and real-world
 JFR/MSPT/FPS profiling still warrant in-game verification; compile/functional checks
 are not a claim of a measured speedup over 0.2.
@@ -1797,7 +1704,7 @@ checks every pinned version's client injection owners, default-list migration,
 and strict config reloads. It reads real Minecraft
 bytecode, so inherited-method injection errors fail without opening a game window.
 Use `py scripts/verify-servers.py --optimization --report-fixes` for isolated
-runtime checks on all twelve loader targets, including debug logging and reloads.
+runtime checks on all fourteen loader targets, including debug logging and reloads.
 
 For real Fabric client mixin application and optional Mod Menu factory checks,
 run the following, substituting any supported Minecraft version:

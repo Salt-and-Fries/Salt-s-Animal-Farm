@@ -62,7 +62,7 @@ def verify(target, run_id, timeout, optimization=False, stress_animals=8, report
             "comfortMaxTaskTicks": 600, "comfortTaskReachTimeoutTicks": 200, "comfortMoveSpeed": 1.0,
             "comfortPathfindingBudgetPerTick": 8, "comfortMaxPathChecksPerSearch": 12} if comfort or weather else {}),
         **({"enableRainBehavior": True, "comfortPathfindingBudgetPerTick": 8,
-            "comfortSearchRadius": 12, "comfortVerticalSearch": 4, "comfortSearchSamples": 28,
+            "comfortSearchRadius": 12, "comfortVerticalSearch": 4,
             "comfortMaxTaskTicks": 600, "comfortTaskReachTimeoutTicks": 200, "comfortMoveSpeed": 1.0,
             "hostileScanIntervalTicks": 40, "hostileScareRadius": 16} if optimization else {}),
     }), encoding="utf-8")
@@ -90,6 +90,8 @@ def verify(target, run_id, timeout, optimization=False, stress_animals=8, report
 
     def send(commands):
         for command in commands:
+            if version in ("1.20.1", "1.21.1"):
+                command = command.replace("gamerule minecraft:spawn_mobs", "gamerule doMobSpawning")
             if command.startswith("SAF_CONFIG_EDIT "):
                 file = config / "salts_animal_farm.json"
                 changes = json.loads(command.removeprefix("SAF_CONFIG_EDIT "))
@@ -108,6 +110,18 @@ def verify(target, run_id, timeout, optimization=False, stress_animals=8, report
                      "SAF_SMOKE_WEIGHTED_LOOT_OK", "SAF_SMOKE_COMPLETE"})
     phases = []
     phase_index = 0
+
+    # Wait for the server to finish each batch before timing the next one. New
+    # chunks can take several seconds to load on a busy build machine.
+    def send_phase(prefix=()):
+        nonlocal phase_index, phase_at
+        commands = [*prefix, *phases[phase_index][1]]
+        phase_index += 1
+        phase_at = None
+        if phase_index < len(phases):
+            commands.append(f"say SAF_PHASE_READY_{phase_index}")
+        send(commands)
+
     phase_at = None
     performance = []
     if optimization or comfort or weather:
@@ -152,9 +166,7 @@ def verify(target, run_id, timeout, optimization=False, stress_animals=8, report
                 timed_out = True
                 break
             if phase_at is not None and time.monotonic() >= phase_at:
-                send(phases[phase_index][1])
-                phase_index += 1
-                phase_at = time.monotonic() + phases[phase_index][0] if phase_index < len(phases) else None
+                send_phase()
             if check_at is not None and time.monotonic() >= check_at:
                 check_at = None
                 checks = [
@@ -179,9 +191,7 @@ def verify(target, run_id, timeout, optimization=False, stress_animals=8, report
                     "stop",
                 ])
                 if phases:
-                    send(checks[:-3] + phases[0][1])
-                    phase_index = 1
-                    phase_at = time.monotonic() + phases[phase_index][0]
+                    send_phase(checks[:-3])
                 else:
                     send(checks)
             try:
@@ -211,8 +221,11 @@ def verify(target, run_id, timeout, optimization=False, stress_animals=8, report
                     '{Tags:["saf_smoke_sick"],PersistenceRequired:1b,'
                     'SaltsAnimalFarm:{Weight:0,Bred:1b,CanBecomeSick:1b}}'
                 )
-                send(summons)
+                send([*summons, "say SAF_SUMMONS_READY"])
+            if "SAF_SUMMONS_READY" in line:
                 check_at = time.monotonic() + 3
+            if 0 < phase_index < len(phases) and f"SAF_PHASE_READY_{phase_index}" in line:
+                phase_at = time.monotonic() + phases[phase_index][0]
     finally:
         if process.poll() is None:
             try:
@@ -277,14 +290,13 @@ def main():
     parser.add_argument("--report-fixes", action="store_true", help="Also check logging, unmanaged animals, and live config reloads (implies --optimization).")
     parser.add_argument("--stress-animals", type=int, default=8, choices=range(8, 257), metavar="8..256", help="Animals in the optimization scenario (default 8).")
     parser.add_argument("--comfort", action="store_true",
-                        help="Exercise 26.3 memory, exploration, physical completion and blocked destinations.")
+                        help="Exercise memory, exploration, physical completion and blocked destinations.")
     parser.add_argument("--weather", action="store_true",
-                        help="Exercise 26.3 shelter, rain exposure, dry paths and biome exemptions.")
+                        help="Exercise shelter, rain exposure, dry paths and biome exemptions.")
     args = parser.parse_args()
     if args.comfort or args.weather:
-        args.target = args.target or [target for target in targets() if target.startswith("26.3:")]
-        if (args.comfort and args.weather) or args.optimization or args.report_fixes or any(not t.startswith("26.3:") for t in args.target):
-            parser.error("--comfort and --weather are separate scenarios for 26.3 only")
+        if (args.comfort and args.weather) or args.optimization or args.report_fixes:
+            parser.error("--comfort and --weather are separate scenarios")
     run_id = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
     results = []
     try:

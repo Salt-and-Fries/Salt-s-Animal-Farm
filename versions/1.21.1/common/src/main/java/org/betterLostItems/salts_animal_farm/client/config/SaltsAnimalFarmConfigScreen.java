@@ -71,7 +71,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     public SaltsAnimalFarmConfigScreen(Screen parent) {
         super(Component.literal("Salt's Animal Farm Config"));
         this.parent = parent;
-        this.values = MutableConfig.from(Salts_animal_farm.CONFIG);
+        this.values = new MutableConfig(Salts_animal_farm.CONFIG);
     }
 
     @Override
@@ -206,7 +206,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         rows.add(new PresetRow("Preset", "Controls difficulty-tuned values. Dynamic follows the current world difficulty; Custom unlocks preset-controlled fields.", selectedPreset));
         bool(rows, "Enable Mod", "Master switch for animal goals, weighted loot, fear, rain behavior, debug labels, and commands.", () -> values.enableMod, value -> values.enableMod = value);
         bool(rows, "Show Weight on Right-Click", "Show weight with an empty hand. Sneak for care details.", () -> values.showWeightOnRightClick, value -> values.showWeightOnRightClick = value);
-        bool(rows, "Enable Rain Behavior", "Farm animals seek cover, track rain exposure, and avoid exposed rain paths while sheltered.", () -> values.enableRainBehavior, value -> values.enableRainBehavior = value);
+        bool(rows, "Enable Rain Behavior", "Animals share shelter and stay under cover. Two minutes in direct rain costs one weight point. Snow and dry biomes are exempt.", () -> values.enableRainBehavior, value -> values.enableRainBehavior = value);
         intRow(rows, "Minimum Weight", presetDescription("Lowest clamped weight value an animal can have.", customPreset), () -> customPreset ? values.minimumWeight : effectiveValues.minimumWeight(), value -> values.minimumWeight = value, () -> customPreset);
         intRow(rows, "Maximum Weight", presetDescription("Highest clamped weight value an animal can reach.", customPreset), () -> customPreset ? values.maximumWeight : effectiveValues.maximumWeight(), value -> values.maximumWeight = value, () -> customPreset);
         intRow(rows, "Positive Streak Threshold", presetDescription("Comfort successes in a row needed before each successful task starts adding weight.", customPreset), () -> customPreset ? values.positiveTaskStreakThreshold : effectiveValues.positiveTaskStreakThreshold(), value -> values.positiveTaskStreakThreshold = value, () -> customPreset);
@@ -225,29 +225,31 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         intRow(rows, "Average Task Delay Ticks", "Average delay between comfort task attempts. Twenty ticks is about one second.", () -> values.comfortTaskAverageDelayTicks, value -> values.comfortTaskAverageDelayTicks = value);
         intRow(rows, "Delay Jitter Ticks", "Random timing spread so animals do not all act on the same tick.", () -> values.comfortTaskDelayJitterTicks, value -> values.comfortTaskDelayJitterTicks = value);
         intRow(rows, "Linger Ticks", "Inactive. Comfort tasks finish as soon as the animal meets the requirement.", () -> values.comfortLingerTicks, value -> values.comfortLingerTicks = value, () -> false);
-        intRow(rows, "Task Reach Timeout Ticks", "How long an animal has to reach or satisfy a comfort target before the attempt fails.", () -> values.comfortTaskReachTimeoutTicks, value -> values.comfortTaskReachTimeoutTicks = value);
+        intRow(rows, "Task Reach Timeout Ticks", "Time in ticks for a walk of up to 16 steps. Longer routes get proportionally more time, up to the task limit.", () -> values.comfortTaskReachTimeoutTicks, value -> values.comfortTaskReachTimeoutTicks = value);
         intRow(rows, "Maximum Task Ticks", "Absolute safety cap for any comfort task attempt.", () -> values.comfortMaxTaskTicks, value -> values.comfortMaxTaskTicks = value);
         doubleRow(rows, "Comfort Move Speed", "Movement speed used while traveling toward comfort task targets.", () -> values.comfortMoveSpeed, value -> values.comfortMoveSpeed = value);
 
         section(rows, "Comfort Search");
-        intRow(rows, "Search Radius", "Horizontal block search radius for soft blocks and shelter.", () -> values.comfortSearchRadius, value -> values.comfortSearchRadius = value);
+        intRow(rows, "Search Radius", "Local search radius around each stop. Animals can explore up to two new areas.", () -> values.comfortSearchRadius, value -> values.comfortSearchRadius = value);
         intRow(rows, "Vertical Search", "Vertical block search range around the animal.", () -> values.comfortVerticalSearch, value -> values.comfortVerticalSearch = value);
-        intRow(rows, "Search Samples", "Number of nearby candidates checked per task attempt.", () -> values.comfortSearchSamples, value -> values.comfortSearchSamples = value);
-        intRow(rows, "Space Retarget Ticks", "Minimum delay before an active space task searches for a better target.", () -> values.comfortSpaceRetargetIntervalTicks, value -> values.comfortSpaceRetargetIntervalTicks = value);
-        intRow(rows, "Max Path Checks Per Search", "Maximum comfort pathfinding checks one target search can spend before deferring.", () -> values.comfortMaxPathChecksPerSearch, value -> values.comfortMaxPathChecksPerSearch = value);
+        intRow(rows, "Space Retarget Ticks", "Recheck the chosen open spot after this many game ticks. Only replace it if blocked.", () -> values.comfortSpaceRetargetIntervalTicks, value -> values.comfortSpaceRetargetIntervalTicks = value);
+        intRow(rows, "Max Path Checks Per Search", "Maximum routes to try from one search area. Work is spread across ticks.", () -> values.comfortMaxPathChecksPerSearch, value -> values.comfortMaxPathChecksPerSearch = value);
         intRow(rows, "Pathfinding Budget Per Tick", "Shared comfort pathfinding checks allowed each server tick.", () -> values.comfortPathfindingBudgetPerTick, value -> values.comfortPathfindingBudgetPerTick = value);
-        intRow(rows, "Outcome Copy Radius", "Copy a nearby animal's success or failure only for the same species and task. Set to 0 to disable.", () -> values.comfortOutcomeCopyRadius, value -> values.comfortOutcomeCopyRadius = value);
+        intRow(rows, "Searches Per Chunk", "Concurrent normal comfort searches starting in one chunk. Default 4, maximum 64.", () -> values.comfortSearchesPerChunk, value -> values.comfortSearchesPerChunk = value);
+        intRow(rows, "Searches Per Server", "Concurrent normal comfort searches across dimensions. Default 64, maximum 512.", () -> values.comfortSearchesPerServer, value -> values.comfortSearchesPerServer = value);
+        intRow(rows, "Rain Search Reserve", "Additional search capacity for rain shelter. Default 32, maximum 256.", () -> values.comfortRainSearchReserve, value -> values.comfortRainSearchReserve = value);
+        intRow(rows, "Comfort Memory Radius", "Use remembered spots up to 24 blocks away by default. 0 disables memory. Maximum 64.", () -> values.comfortMemoryRadius, value -> values.comfortMemoryRadius = value);
 
         section(rows, "Hostile Avoidance");
-        intRow(rows, "Hostile Scare Radius", "Distance used to find scary mobs around farm animals.", () -> values.hostileScareRadius, value -> values.hostileScareRadius = value);
+        intRow(rows, "Hostile Scare Radius", presetDescription("Distance around a farm animal scanned for scary mobs.", customPreset), () -> customPreset ? values.hostileScareRadius : effectiveValues.hostileScareRadius(), value -> values.hostileScareRadius = value, () -> customPreset);
         intRow(rows, "Hostile Scan Interval", "Ticks between hostile scans.", () -> values.hostileScanIntervalTicks, value -> values.hostileScanIntervalTicks = value);
         intRow(rows, "Hostile Scan Random Offset", "Extra randomized scan delay.", () -> values.hostileScanRandomOffsetTicks, value -> values.hostileScanRandomOffsetTicks = value);
         intRow(rows, "Hostile Scare Cooldown", "Minimum ticks between new scare reactions.", () -> values.hostileScareCooldownTicks, value -> values.hostileScareCooldownTicks = value);
         doubleRow(rows, "Hostile Flee Speed", "Movement speed while fleeing scary mobs.", () -> values.hostileFleeSpeed, value -> values.hostileFleeSpeed = value);
 
         section(rows, "Death Witnesses");
-        bool(rows, "Lose Weight When Hit", "Player damage can remove weight from farm animals.", () -> values.loseWeightWhenHitByPlayer, value -> values.loseWeightWhenHitByPlayer = value);
-        bool(rows, "Lose Weight On Witnessed Death", "Nearby farm animals can lose weight when another animal dies.", () -> values.loseWeightWhenWitnessingAnimalDeath, value -> values.loseWeightWhenWitnessingAnimalDeath = value);
+        rows.add(new BooleanRow("Lose Weight When Hit", presetDescription("Animals lose weight and panic when damaged by a player.", customPreset), () -> customPreset ? values.loseWeightWhenHitByPlayer : effectiveValues.loseWeightWhenHitByPlayer(), value -> values.loseWeightWhenHitByPlayer = value, customPreset));
+        rows.add(new BooleanRow("Lose Weight From Witnessing Death", presetDescription("Animals lose weight and panic when seeing a player kill another farm animal.", customPreset), () -> customPreset ? values.loseWeightWhenWitnessingAnimalDeath : effectiveValues.loseWeightWhenWitnessingAnimalDeath(), value -> values.loseWeightWhenWitnessingAnimalDeath = value, customPreset));
         intRow(rows, "Kill Witness Radius", "Distance used to find animals that witnessed a death.", () -> values.killWitnessRadius, value -> values.killWitnessRadius = value);
         intRow(rows, "Maximum Witnesses", "Maximum nearby animals affected by one death.", () -> values.maxKillWitnesses, value -> values.maxKillWitnesses = value);
         intRow(rows, "Frantic Duration Ticks", "How long witnesses run around after seeing a death.", () -> values.franticDurationTicks, value -> values.franticDurationTicks = value);
@@ -264,7 +266,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     }
 
     private void bool(List<SettingRow> rows, String label, String description, BooleanSupplier getter, Consumer<Boolean> setter) {
-        rows.add(new BooleanRow(label, description, getter, setter));
+        rows.add(new BooleanRow(label, description, getter, setter, true));
     }
 
     private void intRow(List<SettingRow> rows, String label, String description, IntSupplier getter, IntConsumer setter) {
@@ -293,18 +295,8 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     }
 
     private void setPreset(SaltsAnimalFarmConfig.Preset preset) {
-        values.preset = preset.serializedName();
-        if (preset != SaltsAnimalFarmConfig.Preset.CUSTOM) {
-            copyEffectivePresetValues(values.toConfig().sanitized().effectiveValues(previewDifficulty()));
-        }
+        values.setPreset(preset, previewDifficulty());
         apply("Updated preset", true);
-    }
-
-    private void copyEffectivePresetValues(SaltsAnimalFarmConfig.EffectiveValues effectiveValues) {
-        values.minimumWeight = effectiveValues.minimumWeight();
-        values.maximumWeight = effectiveValues.maximumWeight();
-        values.positiveTaskStreakThreshold = effectiveValues.positiveTaskStreakThreshold();
-        values.negativeTaskStreakThreshold = effectiveValues.negativeTaskStreakThreshold();
     }
 
     private Difficulty previewDifficulty() {
@@ -672,11 +664,13 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     private final class BooleanRow extends SettingRow {
         private final BooleanSupplier getter;
         private final Consumer<Boolean> setter;
+        private final boolean active;
 
-        BooleanRow(String label, String description, BooleanSupplier getter, Consumer<Boolean> setter) {
+        BooleanRow(String label, String description, BooleanSupplier getter, Consumer<Boolean> setter, boolean active) {
             super(label, description);
             this.getter = getter;
             this.setter = setter;
+            this.active = active;
         }
 
         @Override
@@ -686,7 +680,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
                         apply("Updated " + label.toLowerCase(Locale.ROOT), true);
                     })
                     .bounds(x + width - controlWidth, y + 9, controlWidth, 20)
-                    .build());
+                    .build()).active = active;
         }
     }
 
@@ -1722,143 +1716,4 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         }
     }
 
-    private static final class MutableConfig {
-        private boolean enableMod;
-        private List<String> farmAnimals;
-        private List<String> scaryMobs;
-        private List<String> softBlocks;
-        private String preset;
-        private int minimumWeight;
-        private int maximumWeight;
-        private int positiveTaskStreakThreshold;
-        private int negativeTaskStreakThreshold;
-        private boolean loseWeightWhenHitByPlayer;
-        private boolean loseWeightWhenWitnessingAnimalDeath;
-        private double sickMovementSpeedMultiplier;
-        private boolean allowNonBredAnimalsToBecomeSick;
-        private boolean onlyBredAnimalsUseWeightAndComfort;
-        private boolean enableRainBehavior;
-        private boolean showWeightOnRightClick;
-        private int comfortTaskAverageDelayTicks;
-        private int comfortTaskDelayJitterTicks;
-        private int comfortSearchRadius;
-        private int comfortVerticalSearch;
-        private int comfortSearchSamples;
-        private int comfortSpaceRetargetIntervalTicks;
-        private int comfortMaxPathChecksPerSearch;
-        private int comfortPathfindingBudgetPerTick;
-        private int comfortOutcomeCopyRadius;
-        private int comfortLingerTicks;
-        private int comfortTaskReachTimeoutTicks;
-        private int comfortMaxTaskTicks;
-        private double comfortMoveSpeed;
-        private int hostileScareRadius;
-        private int hostileScanIntervalTicks;
-        private int hostileScanRandomOffsetTicks;
-        private int hostileScareCooldownTicks;
-        private double hostileFleeSpeed;
-        private int killWitnessRadius;
-        private int maxKillWitnesses;
-        private int franticDurationTicks;
-        private int franticRepathTicks;
-        private double franticMoveSpeed;
-        private boolean enableDetailedDebugInformation;
-        private int comfortFeedbackBudgetPerAreaTick;
-
-        private static MutableConfig from(SaltsAnimalFarmConfig config) {
-            MutableConfig values = new MutableConfig();
-            values.copyFrom(config);
-            return values;
-        }
-
-        private void copyFrom(SaltsAnimalFarmConfig config) {
-            enableMod = config.modEnabled();
-            farmAnimals = new ArrayList<>(config.farmAnimals());
-            scaryMobs = new ArrayList<>(config.scaryMobs());
-            softBlocks = new ArrayList<>(config.softBlocks());
-            preset = config.selectedPreset().serializedName();
-            minimumWeight = config.minimumWeight();
-            maximumWeight = config.maximumWeight();
-            positiveTaskStreakThreshold = config.positiveTaskStreakThreshold();
-            negativeTaskStreakThreshold = config.negativeTaskStreakThreshold();
-            loseWeightWhenHitByPlayer = config.loseWeightWhenHitByPlayer();
-            loseWeightWhenWitnessingAnimalDeath = config.loseWeightWhenWitnessingAnimalDeath();
-            sickMovementSpeedMultiplier = config.sanitizedSickMovementSpeedMultiplier();
-            allowNonBredAnimalsToBecomeSick = config.nonBredAnimalsCanBecomeSick();
-            onlyBredAnimalsUseWeightAndComfort = config.bredAnimalsOnlyUseWeightAndComfort();
-            enableRainBehavior = config.rainBehaviorEnabled();
-            showWeightOnRightClick = config.showWeightOnRightClick();
-            comfortTaskAverageDelayTicks = config.comfortTaskAverageDelayTicks();
-            comfortTaskDelayJitterTicks = config.comfortTaskDelayJitterTicks();
-            comfortSearchRadius = config.comfortSearchRadius();
-            comfortVerticalSearch = config.comfortVerticalSearch();
-            comfortSearchSamples = config.comfortSearchSamples();
-            comfortSpaceRetargetIntervalTicks = config.comfortSpaceRetargetIntervalTicks();
-            comfortMaxPathChecksPerSearch = config.comfortMaxPathChecksPerSearch();
-            comfortPathfindingBudgetPerTick = config.comfortPathfindingBudgetPerTick();
-            comfortOutcomeCopyRadius = config.comfortOutcomeCopyRadius();
-            comfortLingerTicks = config.comfortLingerTicks();
-            comfortTaskReachTimeoutTicks = config.comfortTaskReachTimeoutTicks();
-            comfortMaxTaskTicks = config.comfortMaxTaskTicks();
-            comfortMoveSpeed = config.comfortMoveSpeed();
-            hostileScareRadius = config.hostileScareRadius();
-            hostileScanIntervalTicks = config.hostileScanIntervalTicks();
-            hostileScanRandomOffsetTicks = config.hostileScanRandomOffsetTicks();
-            hostileScareCooldownTicks = config.hostileScareCooldownTicks();
-            hostileFleeSpeed = config.hostileFleeSpeed();
-            killWitnessRadius = config.killWitnessRadius();
-            maxKillWitnesses = config.maxKillWitnesses();
-            franticDurationTicks = config.franticDurationTicks();
-            franticRepathTicks = config.franticRepathTicks();
-            franticMoveSpeed = config.franticMoveSpeed();
-            enableDetailedDebugInformation = config.enableDetailedDebugInformation();
-            comfortFeedbackBudgetPerAreaTick = config.comfortFeedbackBudgetPerAreaTick();
-        }
-
-        private SaltsAnimalFarmConfig toConfig() {
-            return new SaltsAnimalFarmConfig(
-                    enableMod,
-                    farmAnimals,
-                    scaryMobs,
-                    softBlocks,
-                    preset,
-                    minimumWeight,
-                    maximumWeight,
-                    positiveTaskStreakThreshold,
-                    negativeTaskStreakThreshold,
-                    loseWeightWhenHitByPlayer,
-                    loseWeightWhenWitnessingAnimalDeath,
-                    sickMovementSpeedMultiplier,
-                    allowNonBredAnimalsToBecomeSick,
-                    onlyBredAnimalsUseWeightAndComfort,
-                    enableRainBehavior,
-                    showWeightOnRightClick,
-                    comfortTaskAverageDelayTicks,
-                    comfortTaskDelayJitterTicks,
-                    comfortSearchRadius,
-                    comfortVerticalSearch,
-                    comfortSearchSamples,
-                    comfortSpaceRetargetIntervalTicks,
-                    comfortMaxPathChecksPerSearch,
-                    comfortPathfindingBudgetPerTick,
-                    comfortOutcomeCopyRadius,
-                    comfortLingerTicks,
-                    comfortTaskReachTimeoutTicks,
-                    comfortMaxTaskTicks,
-                    comfortMoveSpeed,
-                    hostileScareRadius,
-                    hostileScanIntervalTicks,
-                    hostileScanRandomOffsetTicks,
-                    hostileScareCooldownTicks,
-                    hostileFleeSpeed,
-                    killWitnessRadius,
-                    maxKillWitnesses,
-                    franticDurationTicks,
-                    franticRepathTicks,
-                    franticMoveSpeed,
-                    enableDetailedDebugInformation,
-                    comfortFeedbackBudgetPerAreaTick
-            );
-        }
-    }
 }

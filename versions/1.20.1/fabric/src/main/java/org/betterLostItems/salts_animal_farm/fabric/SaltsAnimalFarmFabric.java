@@ -1,5 +1,7 @@
 package org.betterLostItems.salts_animal_farm.fabric;
 
+import net.fabricmc.fabric.api.event.lifecycle.v1.CommonLifecycleEvents;
+import org.betterLostItems.salts_animal_farm.entity.SaltsAnimalFarmConfigLists;
 import org.betterLostItems.salts_animal_farm.FarmParticles;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -86,6 +88,7 @@ public final class SaltsAnimalFarmFabric implements ModInitializer {
     }
 
     private static void registerEvents() {
+        CommonLifecycleEvents.TAGS_LOADED.register((registries, client) -> SaltsAnimalFarmConfigLists.onTagsLoaded(client));
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 AnimalFarmDebugCommands.register(dispatcher));
         ServerTickEvents.END_SERVER_TICK.register(server -> {

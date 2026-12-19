@@ -8,11 +8,13 @@
     "LivingEntityLootMixin",
     "LivingEntitySoundAccessor",
     "MobMixin",
+    "ShelteredMovementMixin",
     "WalkNodeEvaluatorMixin"
   ],
   "client": [
     "client.EntityRendererMixin",
     "client.LivingEntityRendererMixin",
+    "client.SheepCoatMixin",
     "client.FarmCubeMixin",
     "client.FarmPartMixin",
     "client.FarmLayersMixin",

@@ -1,4 +1,4 @@
-"""Dedicated 26.3 server checks for shelter selection, movement and comfort in rain."""
+"""Dedicated server checks for shelter selection, movement and comfort in rain."""
 
 EXPECTED = {
     "SAF_NEAREST_GLASS", "SAF_EDGE_DRY", "SAF_RAIN_LOSS", "SAF_NO_DESERT_RAIN",
@@ -24,9 +24,12 @@ def task(tag, name):
 
 def route_checks(output):
     lines = [line for line in output.splitlines() if "[AnimalComfort]" in line]
+    # Vanilla can wander during the stagger before admission. Inspect the first
+    # pig's actual destination before the crowd spawns, not its exact start block.
+    first = next((line for line in output.split("SAF_NEAREST_GLASS", 1)[0].splitlines()
+                  if "[AnimalComfort] pig#" in line and "task=cover walking" in line), "")
     return {
-        "nearest_first": any("task=cover walking pos=BlockPos{x=0, y=-60, z=40} "
-                             "target=BlockPos{x=2, y=-60, z=40}" in line for line in lines),
+        "nearest_first": "target=BlockPos{x=2, y=-60, z=40} walks=0 retargets=0" in first,
         "same_block_centering": any("task=cover walking pos=BlockPos{x=0, y=-60, z=60} "
                                     "target=BlockPos{x=0, y=-60, z=60}" in line for line in lines),
         "no_wet_shortcut": not any("task=nap walking" in line and "z=64}" in line for line in lines),

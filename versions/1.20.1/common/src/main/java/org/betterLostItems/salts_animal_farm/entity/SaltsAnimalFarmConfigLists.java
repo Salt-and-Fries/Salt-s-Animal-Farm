@@ -1,8 +1,7 @@
 package org.betterLostItems.salts_animal_farm.entity;
 
+import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.Entity;
@@ -13,14 +12,17 @@ import net.minecraft.world.level.block.state.BlockState;
 import org.betterLostItems.salts_animal_farm.Salts_animal_farm;
 import org.betterLostItems.salts_animal_farm.api.WeightedFarmAnimal;
 import org.betterLostItems.salts_animal_farm.config.SaltsAnimalFarmConfig;
+import org.betterLostItems.salts_animal_farm.network.FarmAnimalStatePayload;
 
-import java.util.HashSet;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
 
 public final class SaltsAnimalFarmConfigLists {
     private static volatile Bundle cached;
-    private record Bundle(SaltsAnimalFarmConfig config, EntityTypeMatcher farm, EntityTypeMatcher scary, BlockMatcher soft) { }
+    private record Bundle(SaltsAnimalFarmConfig config, Set<EntityType<?>> farm, Set<EntityType<?>> scary,
+                          Set<Block> soft, List<String> configuredTypes) { }
 
     private SaltsAnimalFarmConfigLists() {
     }
@@ -30,15 +32,12 @@ public final class SaltsAnimalFarmConfigLists {
             return false;
         }
 
-        return refreshIfNeeded().farm().matches(entity);
+        return refreshIfNeeded().farm().contains(entity.getType());
     }
 
     public static List<String> configuredTypes() {
         if (!Salts_animal_farm.CONFIG.modEnabled()) return List.of();
-        EntityTypeMatcher matcher = refreshIfNeeded().farm();
-        return BuiltInRegistries.ENTITY_TYPE.stream().filter(matcher::matchesType)
-                .map(type -> EntityType.getKey(type).toString()).filter(id -> id.length() <= 256)
-                .limit(org.betterLostItems.salts_animal_farm.network.FarmAnimalStatePayload.MAX_TYPES).toList();
+        return refreshIfNeeded().configuredTypes();
     }
 
     public static boolean isManagedFarmAnimal(Animal animal) {
@@ -58,7 +57,7 @@ public final class SaltsAnimalFarmConfigLists {
             return false;
         }
 
-        return refreshIfNeeded().scary().matches(entity);
+        return refreshIfNeeded().scary().contains(entity.getType());
     }
 
     public static boolean isSoftBlock(BlockState state) {
@@ -66,86 +65,59 @@ public final class SaltsAnimalFarmConfigLists {
             return false;
         }
 
-        return refreshIfNeeded().soft().matches(state.getBlock());
+        return refreshIfNeeded().soft().contains(state.getBlock());
+    }
+
+    // Both loaders fire this after initial tag binding as well as subsequent datapack reloads.
+    public static synchronized void onTagsLoaded(boolean client) {
+        cached = null;
+        if (!client) {
+            FarmAnimalThreatCache.clear();
+            AnimalWeatherComfort.clearCaches();
+            FarmAnimalStateSender.clear();
+        }
     }
 
     private static Bundle refreshIfNeeded() {
+        Bundle current = cached;
+        return current != null && current.config() == Salts_animal_farm.CONFIG ? current : refresh();
+    }
+
+    private static synchronized Bundle refresh() {
         SaltsAnimalFarmConfig config = Salts_animal_farm.CONFIG;
         Bundle previous = cached;
         if (previous != null && previous.config() == config) return previous;
-        Bundle next = new Bundle(config,
-                previous != null && previous.config().farmAnimals().equals(config.farmAnimals()) ? previous.farm() : new EntityTypeMatcher(config.farmAnimals()),
-                previous != null && previous.config().scaryMobs().equals(config.scaryMobs()) ? previous.scary() : new EntityTypeMatcher(config.scaryMobs()),
-                previous != null && previous.config().softBlocks().equals(config.softBlocks()) ? previous.soft() : new BlockMatcher(config.softBlocks()));
-        cached = next;
-        return next;
+
+        boolean reuseFarm = previous != null && previous.config().farmAnimals().equals(config.farmAnimals());
+        Set<EntityType<?>> farm = reuseFarm ? previous.farm() : resolve(config.farmAnimals(), BuiltInRegistries.ENTITY_TYPE);
+        Set<EntityType<?>> scary = previous != null && previous.config().scaryMobs().equals(config.scaryMobs())
+                ? previous.scary() : resolve(config.scaryMobs(), BuiltInRegistries.ENTITY_TYPE);
+        Set<Block> soft = previous != null && previous.config().softBlocks().equals(config.softBlocks())
+                ? previous.soft() : resolve(config.softBlocks(), BuiltInRegistries.BLOCK);
+        List<String> types = reuseFarm ? previous.configuredTypes() : BuiltInRegistries.ENTITY_TYPE.stream()
+                .filter(farm::contains).map(type -> EntityType.getKey(type).toString())
+                .filter(id -> id.length() <= 256).limit(FarmAnimalStatePayload.MAX_TYPES).toList();
+        cached = new Bundle(config, farm, scary, soft, types);
+        return cached;
     }
 
-    private abstract static class RegistryListMatcher<T> {
-        protected final Set<ResourceLocation> ids = new HashSet<>();
-        // The base constructor parses tags before subclass fields are initialized.
-        protected final Set<TagKey<T>> tags = new HashSet<>();
-
-        protected RegistryListMatcher(List<String> entries, ResourceKey<? extends net.minecraft.core.Registry<T>> registryKey) {
-            for (String rawEntry : entries) {
-                String entry = rawEntry.trim();
-
-                try {
-                    if (entry.startsWith("#")) {
-                        tags.add(TagKey.create(registryKey, new ResourceLocation(entry.substring(1))));
-                    } else {
-                        ids.add(new ResourceLocation(entry));
-                    }
-                } catch (RuntimeException exception) {
-                    Salts_animal_farm.LOGGER.warn("Ignoring invalid config list entry '{}'", rawEntry);
+    // Expand tags once. Registry entries are singletons, so both hits and misses are identity lookups.
+    private static <T> Set<T> resolve(List<String> entries, Registry<T> registry) {
+        Set<T> matches = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (String rawEntry : entries) {
+            String entry = rawEntry.trim();
+            boolean tag = entry.startsWith("#");
+            ResourceLocation id = ResourceLocation.tryParse(tag ? entry.substring(1) : entry);
+            if (id == null) {
+                Salts_animal_farm.LOGGER.warn("Ignoring invalid config list entry '{}'", rawEntry);
+            } else if (tag) {
+                for (var holder : registry.getTagOrEmpty(TagKey.create(registry.key(), id))) {
+                    matches.add(holder.value());
                 }
+            } else {
+                registry.getOptional(id).ifPresent(matches::add);
             }
         }
-    }
-
-    private static final class EntityTypeMatcher extends RegistryListMatcher<EntityType<?>> {
-        private final java.util.concurrent.ConcurrentMap<EntityType<?>, Boolean> direct = new java.util.concurrent.ConcurrentHashMap<>();
-        private EntityTypeMatcher(List<String> entries) {
-            super(entries, Registries.ENTITY_TYPE);
-        }
-
-        private boolean matches(Entity entity) {
-            return matchesType(entity.getType());
-        }
-
-        private boolean matchesType(EntityType<?> candidate) {
-            if (direct.computeIfAbsent(candidate, type -> ids.contains(EntityType.getKey(type)))) {
-                return true;
-            }
-
-            for (TagKey<EntityType<?>> tag : tags) {
-                if (candidate.builtInRegistryHolder().is(tag)) {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-    }
-
-    private static final class BlockMatcher extends RegistryListMatcher<Block> {
-        private final java.util.concurrent.ConcurrentMap<Block, Boolean> direct = new java.util.concurrent.ConcurrentHashMap<>();
-        private BlockMatcher(List<String> entries) {
-            super(entries, Registries.BLOCK);
-        }
-
-        private boolean matches(Block block) {
-            if (direct.computeIfAbsent(block, value -> ids.contains(BuiltInRegistries.BLOCK.getKey(value)))) {
-                return true;
-            }
-
-            for (TagKey<Block> tag : tags) {
-                if (block.builtInRegistryHolder().is(tag)) {
-                    return true;
-                }
-            }
-
-            return false;
-        }
+        return matches;
     }
 }

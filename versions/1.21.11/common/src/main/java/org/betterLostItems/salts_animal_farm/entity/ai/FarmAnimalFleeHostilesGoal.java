@@ -1,28 +1,22 @@
 package org.betterLostItems.salts_animal_farm.entity.ai;
 
-import org.betterLostItems.salts_animal_farm.entity.FarmAnimalThreatCache;
-import org.betterLostItems.salts_animal_farm.entity.FarmWorkScheduler;
-
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.util.LandRandomPos;
 import net.minecraft.world.entity.animal.Animal;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.level.entity.EntityTypeTest;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.betterLostItems.salts_animal_farm.Salts_animal_farm;
 import org.betterLostItems.salts_animal_farm.api.WeightedFarmAnimal;
 import org.betterLostItems.salts_animal_farm.config.SaltsAnimalFarmConfig;
+import org.betterLostItems.salts_animal_farm.entity.FarmAnimalThreatCache;
+import org.betterLostItems.salts_animal_farm.entity.FarmWorkScheduler;
 import org.betterLostItems.salts_animal_farm.entity.SaltsAnimalFarmConfigLists;
 
-import java.util.ArrayList;
 import java.util.EnumSet;
-import java.util.List;
 
 public class FarmAnimalFleeHostilesGoal extends Goal {
     private final Animal animal;
     private final WeightedFarmAnimal weightedAnimal;
-    private final List<LivingEntity> nearbyHostiles = new ArrayList<>(12);
     private LivingEntity hostile;
     private Vec3 fleePos;
     private FarmWorkScheduler.Navigation movement;
@@ -37,12 +31,12 @@ public class FarmAnimalFleeHostilesGoal extends Goal {
 
     @Override
     public boolean canUse() {
-        if (!SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal) || animal.level().getGameTime() < nextScanTick) {
+        if (animal.level().getGameTime() < nextScanTick || !SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal)) {
             return false;
         }
 
         scheduleNextScan();
-        hostile = findNearestHostile();
+        hostile = FarmAnimalThreatCache.nearestVisible(animal);
 
         if (hostile == null) {
             return false;
@@ -65,7 +59,7 @@ public class FarmAnimalFleeHostilesGoal extends Goal {
 
     @Override
     public void start() {
-        movement = FarmWorkScheduler.requestMove(animal, fleePos, Salts_animal_farm.CONFIG.hostileFleeSpeed(), true);
+        movement = FarmWorkScheduler.requestEscape(animal, fleePos, Salts_animal_farm.CONFIG.hostileFleeSpeed());
     }
 
     @Override
@@ -74,10 +68,6 @@ public class FarmAnimalFleeHostilesGoal extends Goal {
         movement = null;
         hostile = null;
         fleePos = null;
-    }
-
-    private LivingEntity findNearestHostile() {
-        return FarmAnimalThreatCache.nearestVisible(animal);
     }
 
     private void scheduleNextScan() {

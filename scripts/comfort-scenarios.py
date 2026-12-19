@@ -1,4 +1,4 @@
-"""Controlled Minecraft 26.3 farm layouts for verify-servers.py --comfort."""
+"""Controlled Minecraft farm layouts for verify-servers.py --comfort."""
 EXPECTED = {
     "SAF_BEHIND_WALL", "SAF_DANGER_BLOCKED", "SAF_DANGER_CLEARED",
     "SAF_LOCAL_WATER", "SAF_PERSONAL_RETURN", "SAF_SHARED_RETURN", "SAF_FORGOT_WATER",

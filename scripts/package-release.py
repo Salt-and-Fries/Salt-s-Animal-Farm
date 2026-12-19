@@ -1,4 +1,4 @@
-"""Package the twelve installable jars for the version in gradle.properties."""
+"""Package the installable jars for the version in gradle.properties."""
 import hashlib
 import json
 from pathlib import Path
@@ -26,7 +26,7 @@ for game in sorted((ROOT / "versions").iterdir()):
             assert any(name.endswith("FarmWorkScheduler.class") for name in contents.namelist()), jar
         artifacts.append({"minecraft": game.name, "loader": loader, "path": jar,
                           "sha256": hashlib.sha256(jar.read_bytes()).hexdigest(), "bytes": jar.stat().st_size})
-assert len(artifacts) == 12, artifacts
+assert len(artifacts) == 14, artifacts
 output = ROOT / "build" / f"Salts-Animal-Farm-{version}-all-versions.zip"
 manifest = {"mod_version": version, "artifacts": [{**entry, "path": entry["path"].name} for entry in artifacts]}
 with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as bundle:
@@ -37,7 +37,11 @@ with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as bundle:
     validation = ROOT / "build" / f"optimization-{version}-validation.json"
     if validation.exists(): bundle.write(validation, "validation.json")
     report_validation = ROOT / "build" / "report-fixes-validation.json"
-    if report_validation.exists(): bundle.write(report_validation, "report-fixes-validation.json")
+    if report_validation.exists():
+        report = json.loads(report_validation.read_text(encoding="utf-8"))
+        targets = {f'{entry["minecraft"]}:{entry["loader"]}' for entry in artifacts}
+        if report.get("mod_version") == version and {item["target"] for item in report.get("server_runtime", [])} == targets:
+            bundle.write(report_validation, "report-fixes-validation.json")
     bundle.writestr("INSTALL.txt", "Install ONE jar matching your Minecraft version and loader. Fabric also needs the matching Fabric API.\n"
                     f"Use mod {version} on both server and client for the state/debug protocol.\n"
                     "Do not install the entire ZIP or multiple variants together. Back up worlds before upgrading.\n")

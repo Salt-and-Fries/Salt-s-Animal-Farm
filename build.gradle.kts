@@ -14,12 +14,30 @@ allprojects {
     }
 }
 
-// All loader builds use the same editable particle artwork.
+// The two older model layouts need different texture names and UVs. Convert
+// once per layout at build time so both loaders use the same artwork.
+fun legacyArt(layoutName: String) = tasks.register<Exec>("prepare${layoutName}AnimalArt") {
+    val script = rootProject.file("scripts/LegacyAnimalArt.java")
+    val source = rootProject.file("shared")
+    val target = rootProject.layout.buildDirectory.dir("generated/animal-art/$layoutName")
+    inputs.file(script)
+    inputs.dir(source)
+    outputs.dir(target)
+    commandLine("${System.getProperty("java.home")}/bin/java", script, layoutName, source, target.get().asFile)
+}
+
+val classicArt = legacyArt("Classic")
+val climateArt = legacyArt("Climate")
 subprojects {
     if (name in listOf("fabric", "forge", "neoforge")) {
+        val game = parent!!.name
         pluginManager.withPlugin("java") {
             extensions.getByType<SourceSetContainer>().named("main") {
-                resources.srcDir(rootProject.file("shared"))
+                when (game) {
+                    "1.20.1", "1.21.1" -> resources.srcDir(classicArt)
+                    "1.21.11" -> resources.srcDir(climateArt)
+                    else -> resources.srcDir(rootProject.file("shared"))
+                }
             }
         }
     }
@@ -29,8 +47,31 @@ prism {
     metadata {
         modId = "salts_animal_farm"
         name = "Salt's Animal Farm"
-        description = "Idea was created by Reddit user u/Axoladdy. Adds richer farm animal behavior with comfort tasks, weather reactions, fear responses, weight-based loot, and debug tools."
+        description = "Adds farm animal comfort tasks, weather reactions, fear responses, weight-based loot, and debug tools. Original idea by u/Axoladdy. Malnutrition textures by Magex.ya."
         license = "MIT"
+    }
+
+    version("26.4.1") {
+        common {
+            compileOnly("com.google.code.gson:gson:2.10.1")
+        }
+
+        fabric {
+            loaderVersion = "0.20.1"
+            fabricApi("0.170.0+26.4.1")
+            datagen()
+
+            dependencies {
+                modCompileOnly("com.terraformersmc:modmenu:22.0.0-rc.3")
+                if (project.hasProperty("includeModMenu")) {
+                    modRuntimeOnly("com.terraformersmc:modmenu:22.0.0-rc.3")
+                }
+            }
+        }
+
+        neoforge {
+            loaderVersion = "26.4.1.3-beta"
+        }
     }
 
     version("26.3") {
