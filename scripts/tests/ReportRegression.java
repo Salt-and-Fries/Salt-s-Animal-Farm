@@ -1,6 +1,7 @@
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import org.betterLostItems.salts_animal_farm.Salts_animal_farm;
+import org.betterLostItems.salts_animal_farm.client.config.ConfigMenuRegression;
 import org.betterLostItems.salts_animal_farm.config.ConfigPersistence;
 import org.betterLostItems.salts_animal_farm.config.SaltsAnimalFarmConfig;
 import org.objectweb.asm.ClassReader;
@@ -23,6 +24,7 @@ public final class ReportRegression {
 
     public static void main(String[] args) throws Exception {
         clientInjectionOwners();
+        ConfigMenuRegression.run();
         configMigrationAndReload();
         System.out.println("SAF_REPORT_REGRESSION_PASS assertions=" + assertions);
     }

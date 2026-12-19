@@ -2,8 +2,8 @@ package org.betterLostItems.salts_animal_farm.client.config;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
-import net.minecraft.world.Difficulty;
 import org.betterLostItems.salts_animal_farm.config.SaltsAnimalFarmConfig;
 
 final class MutableConfig {
@@ -55,21 +55,25 @@ final class MutableConfig {
         copyFrom(config);
     }
 
-    void setPreset(SaltsAnimalFarmConfig.Preset next, Difficulty difficulty) {
-        if (next == SaltsAnimalFarmConfig.Preset.CUSTOM && SaltsAnimalFarmConfig.Preset.bySerializedName(preset) != next) {
-            copyEffectivePresetValues(toConfig().sanitized().effectiveValues(difficulty));
-        }
+    // Presets override the effective values only. Cycling through them must
+    // leave the user's saved custom values intact.
+    void setPreset(SaltsAnimalFarmConfig.Preset next) {
         preset = next.serializedName();
     }
 
-    private void copyEffectivePresetValues(SaltsAnimalFarmConfig.EffectiveValues effectiveValues) {
-        minimumWeight = effectiveValues.minimumWeight();
-        maximumWeight = effectiveValues.maximumWeight();
-        positiveTaskStreakThreshold = effectiveValues.positiveTaskStreakThreshold();
-        negativeTaskStreakThreshold = effectiveValues.negativeTaskStreakThreshold();
-        hostileScareRadius = effectiveValues.hostileScareRadius();
-        loseWeightWhenHitByPlayer = effectiveValues.loseWeightWhenHitByPlayer();
-        loseWeightWhenWitnessingAnimalDeath = effectiveValues.loseWeightWhenWitnessingAnimalDeath();
+    // Validate a completed field as a whole. In particular, raising the minimum
+    // past the maximum must not quietly change both weight limits.
+    boolean trySetNumber(String input, Consumer<String> setter) {
+        SaltsAnimalFarmConfig before = toConfig();
+        try {
+            setter.accept(input.trim());
+            SaltsAnimalFarmConfig edited = toConfig();
+            if (edited.equals(edited.sanitized())) return true;
+        } catch (NumberFormatException ignored) {
+            // Incomplete numbers and overflow leave the saved value intact.
+        }
+        copyFrom(before);
+        return false;
     }
 
     void copyFrom(SaltsAnimalFarmConfig config) {

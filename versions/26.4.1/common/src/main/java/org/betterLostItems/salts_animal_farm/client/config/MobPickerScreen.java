@@ -1,21 +1,21 @@
 package org.betterLostItems.salts_animal_farm.client.config;
 
 import java.lang.reflect.Field;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.stream.StreamSupport;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.CycleButton;
-import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.components.ObjectSelectionList;
 import net.minecraft.client.gui.screens.social.EntityPortraitWidget;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.state.ChickenRenderState;
@@ -24,12 +24,9 @@ import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.client.renderer.entity.state.PigRenderState;
 import net.minecraft.core.ClientAsset;
-import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
-import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
@@ -57,8 +54,8 @@ import static org.betterLostItems.salts_animal_farm.client.config.ConfigScreenSt
 
 final class MobPickerScreen extends PickerScreen {
     enum MobListKind {
-        FARM_ANIMALS("Farm Animals", "Filter for passive mobs"),
-        SCARY_MOBS("Scary Mobs", "Filter out passive mobs");
+        FARM_ANIMALS("Farm Animals", "Passive only"),
+        SCARY_MOBS("Scary Mobs", "Monsters only");
 
         final String title;
         private final String filterLabel;
@@ -99,6 +96,7 @@ final class MobPickerScreen extends PickerScreen {
             SpawnPrioritySelectors.EMPTY
     );
 
+    private final PickerTags<EntityType<?>> tags = new PickerTags<>(memo, BuiltInRegistries.ENTITY_TYPE);
     private final MobListKind kind;
     private MobSelectionList mobList;
     private boolean filterEnabled = true;
@@ -124,40 +122,34 @@ final class MobPickerScreen extends PickerScreen {
     }
 
     @Override
-    void addSearchControls() {
-        int controlY = 34;
-        int left = Math.max(20, width / 2 - Math.min(360, width - 40) / 2);
-        int filterWidth = Math.min(190, Math.max(130, width / 2 - 34));
-        int searchWidth = Math.min(190, Math.max(120, width - left - filterWidth - 32));
+    int addFilter(int x, int y) {
+        addRenderableWidget(Button.builder(filterName(), button -> {
+                    filterEnabled = !filterEnabled;
+                    button.setMessage(filterName());
+                    filterChanged();
+                }).bounds(x, y, 96, 20)
+                .tooltip(Tooltip.create(Component.literal("Switch the mob filter. Tags and custom IDs stay visible.")))
+                .build()).setTooltipDelay(Duration.ofMillis(550));
+        return x + 104;
+    }
 
-        addRenderableWidget(CycleButton.onOffBuilder(filterEnabled)
-                .create(left, controlY, filterWidth, 20, Component.literal(kind.filterLabel), (button, selected) -> {
-                    filterEnabled = selected;
-                    rebuildList();
-                }));
-
-        EditBox searchBox = new EditBox(font, left + filterWidth + 8, controlY, searchWidth, 20, Component.literal("Search mobs"));
-        searchBox.setHint(Component.literal("Search mobs"));
-        searchBox.setValue(query);
-        searchBox.setResponder(value -> {
-            query = value;
-            rebuildList();
-        });
-        addRenderableWidget(searchBox);
+    private Component filterName() {
+        return Component.literal(filterEnabled ? kind.filterLabel : "All mobs");
     }
 
     @Override
-    void addSelectionList(int top, int height) {
+    String emptyMessage() {
+        return filterEnabled ? "No matches. Try All mobs or another search." : super.emptyMessage();
+    }
+
+    @Override
+    MobSelectionList createSelectionList(int top, int height) {
         mobList = new MobSelectionList(minecraft, width, height, top, this);
-        addRenderableWidget(mobList);
+        return mobList;
     }
 
     @Override
-    void rebuildList() {
-        if (mobList == null) {
-            return;
-        }
-
+    void populateList() {
         List<String> customEntries = customMobEntries().stream()
                 .filter(entry -> matchesQuery(searchText(entry, "custom"), query))
                 .toList();
@@ -192,8 +184,8 @@ final class MobPickerScreen extends PickerScreen {
     }
 
     private List<String> customMobEntries() {
-        return entries().stream()
-                .filter(entry -> explicitCustomEntries.contains(entry) || !isKnownMobEntry(entry))
+        return selectedEntries().stream()
+                .filter(entry -> !isKnownMobEntry(entry))
                 .toList();
     }
 
@@ -213,33 +205,12 @@ final class MobPickerScreen extends PickerScreen {
     }
 
     private boolean isSelected(EntityType<?> type) {
-        String id = idString(type);
-        for (String entry : entries()) {
-            if (entry.equals(id) || entityMatchesTag(type, entry)) {
-                return true;
-            }
-        }
-        return false;
+        return tags.includes(selectedEntries(), idString(type));
     }
 
     private void toggle(EntityType<?> type) {
-        LinkedHashSet<String> entries = new LinkedHashSet<>(entries());
         String id = idString(type);
-        if (isSelected(type)) {
-            entries.remove(id);
-            List<String> matchingTags = entries.stream()
-                    .filter(entry -> entityMatchesTag(type, entry))
-                    .toList();
-            matchingTags.forEach(entries::remove);
-            for (String tag : matchingTags) {
-                entries.addAll(expandEntityTag(tag, type));
-            }
-        } else {
-            entries.add(id);
-        }
-
-        saveEntries(entries);
-        rebuildList();
+        toggleEntry(id, tags.matchingTags(selectedEntries(), id), tags::members);
     }
 
     private static ClientAsset.ResourceTexture textureAsset(String path) {
@@ -257,35 +228,6 @@ final class MobPickerScreen extends PickerScreen {
     private static boolean isPassiveMob(EntityType<?> type) {
         MobCategory category = type.getCategory();
         return category.isFriendly() && category != MobCategory.MONSTER;
-    }
-
-    private static boolean entityMatchesTag(EntityType<?> type, String entry) {
-        TagKey<EntityType<?>> tag = entityTag(entry);
-        return tag != null && BuiltInRegistries.ENTITY_TYPE.wrapAsHolder(type).is(tag);
-    }
-
-    private static TagKey<EntityType<?>> entityTag(String entry) {
-        if (!entry.startsWith("#")) {
-            return null;
-        }
-
-        Identifier id = Identifier.tryParse(entry.substring(1));
-        return id == null ? null : TagKey.create(Registries.ENTITY_TYPE, id);
-    }
-
-    private static List<String> expandEntityTag(String entry, EntityType<?> excludedType) {
-        TagKey<EntityType<?>> tag = entityTag(entry);
-        if (tag == null) {
-            return List.of();
-        }
-
-        return StreamSupport.stream(BuiltInRegistries.ENTITY_TYPE.getTagOrEmpty(tag).spliterator(), false)
-                .map(Holder::value)
-                .filter(MobPickerScreen::isConfigurableMob)
-                .filter(type -> type != excludedType)
-                .sorted(Comparator.comparing(type -> type.getDescription().getString()))
-                .map(MobPickerScreen::idString)
-                .toList();
     }
 
     private LivingEntity previewEntity(EntityType<?> type) {
@@ -449,15 +391,12 @@ final class MobPickerScreen extends PickerScreen {
 
         @Override
         public int getRowWidth() {
-            return Math.min(680, Math.max(280, getWidth() - 64));
-        }
-
-        @Override
-        protected boolean entriesCanBeSelected() {
-            return false;
+            return Math.min(680, Math.max(240, getWidth() - 40));
         }
 
         private void replaceOptions(List<String> customEntries, List<MobOption> options) {
+            setFocused(null);
+            setSelected(null);
             clearEntries();
             for (String entry : customEntries) {
                 addEntry(new CustomMobEntry(screen, entry));
@@ -501,36 +440,28 @@ final class MobPickerScreen extends PickerScreen {
             int labelX = boxX + 44;
             int labelWidth = Math.max(80, getContentRight() - labelX - 10);
             graphics.text(font, Component.literal(trimToWidth(font, entry, labelWidth)), labelX, getContentY() + 8, NORMAL_TEXT);
-            graphics.text(font, Component.literal("Custom entry"), labelX, getContentY() + 22, MUTED_TEXT);
-
-            if (hovered) {
-                graphics.setComponentTooltipForNextFrame(
-                        screen.getFont(),
-                        List.of(Component.literal(entry), Component.literal("Custom entry")),
-                        graphics.mouseX(),
-                        graphics.mouseY()
-                );
-            }
+            String detail = entry.startsWith("#") ? "Mob tag" : "Custom mob";
+            graphics.text(font, Component.literal(detail + "  |  Click to remove"), labelX, getContentY() + 22, MUTED_TEXT);
+            if (hovered && screen.tooltipReady(this)) screen.tooltip(graphics, entry + "\nRemove this entry", graphics.mouseX(), graphics.mouseY());
         }
 
         @Override
         public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-            int deleteX = getContentX() + 20;
-            int deleteY = getContentY() + 14;
-            if (event.button() == 0
-                    && event.x() >= deleteX
-                    && event.x() < deleteX + 14
-                    && event.y() >= deleteY
-                    && event.y() < deleteY + 14) {
-                screen.requestDeleteCustom(entry);
-                return true;
-            }
-            return event.button() == 0 && isMouseOver(event.x(), event.y());
+            if (event.button() != 0 || !isMouseOver(event.x(), event.y())) return false;
+            screen.requestDeleteCustom(entry);
+            return true;
+        }
+
+        @Override
+        public boolean keyPressed(KeyEvent event) {
+            if (!event.isSelection()) return false;
+            screen.requestDeleteCustom(entry);
+            return true;
         }
 
         @Override
         public Component getNarration() {
-            return Component.literal(entry);
+            return Component.literal(entry + ". Selected. Press Enter to remove.");
         }
     }
 
@@ -570,6 +501,14 @@ final class MobPickerScreen extends PickerScreen {
             graphics.text(font, Component.literal(trimToWidth(font, option.name(), labelWidth)), labelX, getContentY() + 8, NORMAL_TEXT);
             graphics.text(font, Component.literal(trimToWidth(font, option.id(), labelWidth)), labelX, getContentY() + 22, MUTED_TEXT);
 
+            if (hovered && screen.tooltipReady(this)) {
+                String status = selected ? "Selected" : "Not selected";
+                if (selected && !screen.selectedEntries().contains(option.id())) {
+                    status = "Selected via " + screen.tags.matchingTags(screen.selectedEntries(), option.id()).getFirst();
+                }
+                screen.tooltip(graphics, option.name() + "\n" + option.id() + "\n" + status, graphics.mouseX(), graphics.mouseY());
+            }
+
             int previewY = getContentY() + 3;
             graphics.outline(previewX, previewY, previewWidth, 38, 0x664D4D4D);
             LivingEntity entity = screen.previewEntity(option.type());
@@ -602,7 +541,7 @@ final class MobPickerScreen extends PickerScreen {
                             graphics.mouseY()
                     );
                 } else {
-                    graphics.centeredText(font, Component.literal("3D"), previewX + previewWidth / 2, previewY + 15, MUTED_TEXT);
+                    graphics.centeredText(font, Component.literal("-"), previewX + previewWidth / 2, previewY + 15, MUTED_TEXT);
                 }
             }
         }
@@ -617,8 +556,15 @@ final class MobPickerScreen extends PickerScreen {
         }
 
         @Override
+        public boolean keyPressed(KeyEvent event) {
+            if (!event.isSelection()) return false;
+            screen.toggle(option.type());
+            return true;
+        }
+
+        @Override
         public Component getNarration() {
-            return Component.literal(option.name());
+            return Component.literal(option.name() + (screen.isSelected(option.type()) ? ". Selected" : ". Not selected"));
         }
     }
 }

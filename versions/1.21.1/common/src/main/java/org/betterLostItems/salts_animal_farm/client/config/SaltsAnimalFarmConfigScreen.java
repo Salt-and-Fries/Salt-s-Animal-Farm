@@ -2,19 +2,23 @@ package org.betterLostItems.salts_animal_farm.client.config;
 
 import org.betterLostItems.salts_animal_farm.config.ConfigPersistence;
 
-import net.minecraft.client.Minecraft;
+import com.mojang.blaze3d.platform.InputConstants;
+import net.minecraft.Util;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
@@ -41,10 +45,8 @@ import java.util.function.DoubleSupplier;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
-import java.util.stream.StreamSupport;
 
 public class SaltsAnimalFarmConfigScreen extends Screen {
-    private final UiMemo memo = new UiMemo();
     private static final int NORMAL_TEXT = 0xFFE8E8E8;
     private static final int MUTED_TEXT = 0xFFA9A9A9;
     private static final int ERROR_TEXT = 0xFFFF5555;
@@ -66,36 +68,89 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     private int mainScroll;
     private boolean mainScrollbarDragging;
     private int mainScrollbarDragOffset;
-    private String status = "Changes apply immediately";
+    private static final int LIST_TOP = 60;
+    private static final int FOOTER_HEIGHT = 38;
+    private List<SettingRow> settings;
+    private final List<SettingRow> matches = new ArrayList<>();
+    private String query = "";
+    private EditBox search;
+    private String status;
+    private SettingRow tooltipRow;
+    private long hoverStart;
 
     public SaltsAnimalFarmConfigScreen(Screen parent) {
-        super(Component.literal("Salt's Animal Farm Config"));
+        super(Component.literal("Salt's Animal Farm"));
         this.parent = parent;
         this.values = new MutableConfig(Salts_animal_farm.CONFIG);
     }
 
     @Override
     protected void init() {
+        if (status == null) status = defaultStatus();
         rebuildMainScreen();
+    }
+
+    private String defaultStatus() {
+        return minecraft.level != null && !minecraft.hasSingleplayerServer()
+                ? "Local settings only. The server controls gameplay."
+                : "Hover for details. Changes save locally.";
+    }
+
+    @Override
+    public void setFocused(GuiEventListener next) {
+        // A second click in the same field only repositions its cursor.
+        if (getFocused() != next && (next == null || children().contains(next))) super.setFocused(next);
     }
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        graphics.fill(0, 0, width, height, 0xC0101010);
-        renderMainRows(graphics, mouseX, mouseY);
         super.render(graphics, mouseX, mouseY, partialTick);
-        graphics.drawCenteredString(font, title, width / 2, 10, 0xFFFFFFFF);
-        graphics.drawString(font, Component.literal(status), 20, height - 22, status.startsWith("Invalid") ? ERROR_TEXT : MUTED_TEXT);
+        graphics.drawCenteredString(font, title, width / 2, 6, 0xFFFFFFFF);
+        graphics.drawCenteredString(font, trimToWidth(font, status, width - 20), width / 2, 18,
+                status.startsWith("Invalid") ? ERROR_TEXT : MUTED_TEXT);
+        renderMainRows(graphics, mouseX, mouseY, partialTick);
     }
 
     @Override
     public void removed() {
+        setFocused(null);
         ConfigPersistence.flush();
     }
 
     @Override
     public void onClose() {
         minecraft.setScreen(parent);
+    }
+
+    @Override
+    public boolean keyPressed(int key, int scanCode, int modifiers) {
+        if (key == InputConstants.KEY_F && hasControlDown()) {
+            setFocused(search);
+            search.setCursorPosition(search.getValue().length());
+            search.setHighlightPos(0);
+            return true;
+        }
+        if (getFocused() instanceof NumberField field) {
+            if (key == InputConstants.KEY_RETURN || key == InputConstants.KEY_NUMPADENTER) {
+                if (field.commit()) setFocused(null);
+                return true;
+            }
+            if (key == InputConstants.KEY_ESCAPE && field.changed()) {
+                field.restore();
+                status = "Edit canceled";
+                setFocused(null);
+                return true;
+            }
+        }
+        if (key == InputConstants.KEY_ESCAPE && search.isFocused() && !query.isEmpty()) {
+            search.setValue("");
+            return true;
+        }
+        if (key == InputConstants.KEY_PAGEUP || key == InputConstants.KEY_PAGEDOWN) {
+            int step = Math.max(1, (height - LIST_TOP - FOOTER_HEIGHT) / 40);
+            return setMainScroll(mainScroll + (key == InputConstants.KEY_PAGEUP ? -step : step));
+        }
+        return super.keyPressed(key, scanCode, modifiers);
     }
 
     @Override
@@ -110,6 +165,9 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
         if (button == 0 && beginMainScrollbarDrag(mouseX, mouseY)) {
             return true;
+        }
+        if (getFocused() instanceof NumberField field && !field.isMouseOver(mouseX, mouseY)) {
+            setFocused(null);
         }
         return super.mouseClicked(mouseX, mouseY, button);
     }
@@ -133,69 +191,107 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     }
 
     private void rebuildMainScreen() {
+        setFocused(null);
         clearWidgets();
-        List<SettingRow> rows = buildSettingsRows();
-        mainScroll = clamp(mainScroll, 0, maxMainScroll(rows));
+        int searchWidth = Math.min(280, width - 32);
+        search = new EditBox(font, (width - searchWidth) / 2, 32, searchWidth, 20, Component.literal("Search settings"));
+        search.setHint(Component.literal("Search settings"));
+        search.setMaxLength(128);
+        search.setValue(query);
+        search.setResponder(text -> {
+            query = text;
+            status = defaultStatus();
+            mainScroll = 0;
+            filterRows();
+        });
+        addRenderableWidget(search);
 
-        int listTop = 32;
-        int listBottom = height - 38;
-        int rowWidth = rowWidth(740);
-        int rowX = (width - rowWidth) / 2;
-        int controlWidth = 124;
-        int y = listTop;
+        settings = buildSettingsRows();
+        for (SettingRow row : settings) row.prepare();
+        filterRows();
 
-        for (int index = mainScroll; index < rows.size() && y < listBottom; index++) {
-            SettingRow row = rows.get(index);
-            if (y + row.height() > listBottom) {
-                break;
-            }
-            row.addControl(rowX, y, rowWidth, controlWidth);
-            y += row.height();
-        }
-
-        addRenderableWidget(Button.builder(Component.literal("Reset All"), button -> resetAll())
+        addRenderableWidget(Button.builder(Component.literal("Reset All"), button -> confirmReset())
                 .bounds(width / 2 - 104, height - 28, 100, 20)
                 .build());
-        addRenderableWidget(Button.builder(Component.literal("Done"), button -> minecraft.setScreen(parent))
+        addRenderableWidget(Button.builder(Component.literal("Done"), button -> onClose())
                 .bounds(width / 2 + 4, height - 28, 100, 20)
                 .build());
     }
 
-    private void renderMainRows(GuiGraphics graphics, int mouseX, int mouseY) {
-        List<SettingRow> rows = buildSettingsRows();
-        int listTop = 32;
-        int listBottom = height - 38;
-        int rowWidth = rowWidth(740);
-        int rowX = (width - rowWidth) / 2;
-        int y = listTop;
-
-        for (int index = mainScroll; index < rows.size() && y < listBottom; index++) {
-            SettingRow row = rows.get(index);
-            if (y + row.height() > listBottom) {
-                break;
+    private void filterRows() {
+        matches.clear();
+        SectionRow section = null;
+        String filter = query.strip().toLowerCase(Locale.ROOT);
+        boolean sectionMatches = false;
+        for (SettingRow row : settings) {
+            if (row instanceof SectionRow heading) {
+                section = heading;
+                sectionMatches = heading.searchable.contains(filter);
+            } else if (sectionMatches || row.searchable.contains(filter)) {
+                if (section != null) matches.add(section);
+                section = null;
+                matches.add(row);
             }
-            row.render(graphics, rowX, y, rowWidth, mouseX, mouseY);
+        }
+        mainScroll = clamp(mainScroll, 0, maxMainScroll(matches));
+        layoutRows();
+    }
+
+    private int mainWidth() {
+        return Math.min(740, width - 40);
+    }
+
+    // Keep keyboard focus, hit boxes and drawing on the same set of complete rows.
+    private void layoutRows() {
+        for (SettingRow row : settings) {
+            if (row.control != null) row.control.visible = false;
+        }
+        int y = LIST_TOP;
+        for (int i = mainScroll; i < matches.size(); i++) {
+            SettingRow row = matches.get(i);
+            if (y + row.height() > height - FOOTER_HEIGHT) break;
+            if (row.control != null) {
+                row.control.setY(y + (row.height() - 20) / 2);
+                row.control.visible = true;
+            }
             y += row.height();
         }
-        renderScrollbar(
-                graphics,
-                scrollbarX(rowX, rowWidth),
-                listTop,
-                listBottom - listTop,
-                totalSettingRowsHeight(rows),
-                maxMainScroll(rows),
-                mainScroll,
-                mouseX,
-                mouseY,
-                mainScrollbarDragging
-        );
+    }
+
+    private void renderMainRows(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        int rowWidth = mainWidth();
+        int rowX = (width - rowWidth) / 2;
+        int y = LIST_TOP;
+        SettingRow help = null;
+        boolean keyboard = minecraft.getLastInputType().isKeyboard();
+        if (matches.isEmpty()) {
+            graphics.drawCenteredString(font, "No matching settings", width / 2, y + 14, MUTED_TEXT);
+        }
+        for (int i = mainScroll; i < matches.size(); i++) {
+            SettingRow row = matches.get(i);
+            if (y + row.height() > height - FOOTER_HEIGHT) break;
+            boolean hovered = mouseX >= rowX && mouseX < rowX + rowWidth && mouseY >= y && mouseY < y + row.height() - 2;
+            row.render(graphics, rowX, y, rowWidth, hovered);
+            if (row.control != null) {
+                row.control.render(graphics, mouseX, mouseY, partialTick);
+                if (keyboard ? row.control.isFocused() : hovered) help = row;
+            }
+            y += row.height();
+        }
+        renderScrollbar(graphics, scrollbarX(rowX, rowWidth), LIST_TOP, height - LIST_TOP - FOOTER_HEIGHT,
+                totalSettingRowsHeight(matches), maxMainScroll(matches), mainScroll, mouseX, mouseY, mainScrollbarDragging);
+        if (help != tooltipRow) {
+            tooltipRow = help;
+            hoverStart = Util.getMillis();
+        }
+        if (help != null && !mainScrollbarDragging && (keyboard || Util.getMillis() - hoverStart >= 400)) {
+            int x = keyboard ? help.control.getX() : mouseX;
+            int anchorY = keyboard ? help.control.getY() : mouseY;
+            graphics.renderTooltip(font, help.tooltip, x, anchorY);
+        }
     }
 
     private List<SettingRow> buildSettingsRows() {
-            return memo.get("buildSettingsRows", List.of(Salts_animal_farm.CONFIG, width, height, previewDifficulty()), this::uncachedbuildSettingsRows);
-        }
-
-        private List<SettingRow> uncachedbuildSettingsRows() {
         List<SettingRow> rows = new ArrayList<>();
         SaltsAnimalFarmConfig screenConfig = values.toConfig().sanitized();
         SaltsAnimalFarmConfig.Preset selectedPreset = screenConfig.selectedPreset();
@@ -203,61 +299,64 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         boolean customPreset = selectedPreset == SaltsAnimalFarmConfig.Preset.CUSTOM;
 
         section(rows, "General");
-        rows.add(new PresetRow("Preset", "Controls difficulty-tuned values. Dynamic follows the current world difficulty; Custom unlocks preset-controlled fields.", selectedPreset));
-        bool(rows, "Enable Mod", "Master switch for animal goals, weighted loot, fear, rain behavior, debug labels, and commands.", () -> values.enableMod, value -> values.enableMod = value);
-        bool(rows, "Show Weight on Right-Click", "Show weight with an empty hand. Sneak for care details.", () -> values.showWeightOnRightClick, value -> values.showWeightOnRightClick = value);
-        bool(rows, "Enable Rain Behavior", "Animals share shelter and stay under cover. Two minutes in direct rain costs one weight point. Snow and dry biomes are exempt.", () -> values.enableRainBehavior, value -> values.enableRainBehavior = value);
-        intRow(rows, "Minimum Weight", presetDescription("Lowest clamped weight value an animal can have.", customPreset), () -> customPreset ? values.minimumWeight : effectiveValues.minimumWeight(), value -> values.minimumWeight = value, () -> customPreset);
-        intRow(rows, "Maximum Weight", presetDescription("Highest clamped weight value an animal can reach.", customPreset), () -> customPreset ? values.maximumWeight : effectiveValues.maximumWeight(), value -> values.maximumWeight = value, () -> customPreset);
-        intRow(rows, "Positive Streak Threshold", presetDescription("Comfort successes in a row needed before each successful task starts adding weight.", customPreset), () -> customPreset ? values.positiveTaskStreakThreshold : effectiveValues.positiveTaskStreakThreshold(), value -> values.positiveTaskStreakThreshold = value, () -> customPreset);
-        intRow(rows, "Negative Streak Threshold", presetDescription("Comfort failures in a row needed before each failed task starts removing weight.", customPreset), () -> customPreset ? values.negativeTaskStreakThreshold : effectiveValues.negativeTaskStreakThreshold(), value -> values.negativeTaskStreakThreshold = value, () -> customPreset);
-        doubleRow(rows, "Sick Movement Speed", "Movement speed multiplier used while an animal is sick at weight 0.", () -> values.sickMovementSpeedMultiplier, value -> values.sickMovementSpeedMultiplier = value);
-        bool(rows, "Allow Non-Bred Sickness", "When enabled, spawn eggs, commands, natural spawns, and bred animals can all fall to weight 0.", () -> values.allowNonBredAnimalsToBecomeSick, value -> values.allowNonBredAnimalsToBecomeSick = value);
-        bool(rows, "Bred Animals Only", "When enabled, only animals born from breeding use weight, comfort, sickness, fear, and weighted loot behavior.", () -> values.onlyBredAnimalsUseWeightAndComfort, value -> values.onlyBredAnimalsUseWeightAndComfort = value);
+        bool(rows, "Enable Mod", "Toggle farm care and weight effects.", () -> values.enableMod, value -> values.enableMod = value);
+        rows.add(new PresetRow("Difficulty Preset", presetHelp(selectedPreset), selectedPreset));
+        bool(rows, "Rain Shelter", "Animals seek cover in rain. Two minutes in direct rain cost one weight point. Snow and dry biomes are exempt.", () -> values.enableRainBehavior, value -> values.enableRainBehavior = value);
+        bool(rows, "Right-Click Weight", "Right-click empty-handed to check weight. Sneak and right-click for care details even when this is off.", () -> values.showWeightOnRightClick, value -> values.showWeightOnRightClick = value);
+        bool(rows, "Bred Animals Only", "Apply farm care only to animals born from breeding.", () -> values.onlyBredAnimalsUseWeightAndComfort, value -> values.onlyBredAnimalsUseWeightAndComfort = value);
 
-        section(rows, "Lists");
-        rows.add(new ActionRow("Farm Animals", () -> selectionSummary(values.farmAnimals, "entry", "entries"), "Choose which mobs receive farm-animal behavior and weight data.", () -> minecraft.setScreen(new MobPickerScreen(this, MobListKind.FARM_ANIMALS))));
-        rows.add(new ActionRow("Scary Mobs", () -> selectionSummary(values.scaryMobs, "entry", "entries"), "Choose which mobs farm animals treat as scary threats.", () -> minecraft.setScreen(new MobPickerScreen(this, MobListKind.SCARY_MOBS))));
-        rows.add(new ActionRow("Soft Blocks", () -> selectionSummary(values.softBlocks, "entry", "entries"), "Choose block tags and blocks that count as soft nap spots.", () -> minecraft.setScreen(new BlockPickerScreen(this))));
+        section(rows, "Animals and blocks");
+        rows.add(new ActionRow("Farm Animals", () -> selectionSummary(values.farmAnimals), "Choose which animals need care and gain weight.", () -> minecraft.setScreen(new MobPickerScreen(this, MobListKind.FARM_ANIMALS))));
+        rows.add(new ActionRow("Scary Mobs", () -> selectionSummary(values.scaryMobs), "Choose which mobs frighten farm animals.", () -> minecraft.setScreen(new MobPickerScreen(this, MobListKind.SCARY_MOBS))));
+        rows.add(new ActionRow("Soft Blocks", () -> selectionSummary(values.softBlocks), "Choose blocks and tags for comfortable naps.", () -> minecraft.setScreen(new BlockPickerScreen(this))));
 
-        intRow(rows, "Feedback Budget Per Area", "Maximum comfort sound/particle bursts per 16x16 area per tick; 0 is unlimited.", () -> values.comfortFeedbackBudgetPerAreaTick, value -> values.comfortFeedbackBudgetPerAreaTick = value);
-        section(rows, "Comfort Timing");
-        intRow(rows, "Average Task Delay Ticks", "Average delay between comfort task attempts. Twenty ticks is about one second.", () -> values.comfortTaskAverageDelayTicks, value -> values.comfortTaskAverageDelayTicks = value);
-        intRow(rows, "Delay Jitter Ticks", "Random timing spread so animals do not all act on the same tick.", () -> values.comfortTaskDelayJitterTicks, value -> values.comfortTaskDelayJitterTicks = value);
-        intRow(rows, "Linger Ticks", "Inactive. Comfort tasks finish as soon as the animal meets the requirement.", () -> values.comfortLingerTicks, value -> values.comfortLingerTicks = value, () -> false);
-        intRow(rows, "Task Reach Timeout Ticks", "Time in ticks for a walk of up to 16 steps. Longer routes get proportionally more time, up to the task limit.", () -> values.comfortTaskReachTimeoutTicks, value -> values.comfortTaskReachTimeoutTicks = value);
-        intRow(rows, "Maximum Task Ticks", "Absolute safety cap for any comfort task attempt.", () -> values.comfortMaxTaskTicks, value -> values.comfortMaxTaskTicks = value);
-        doubleRow(rows, "Comfort Move Speed", "Movement speed used while traveling toward comfort task targets.", () -> values.comfortMoveSpeed, value -> values.comfortMoveSpeed = value);
+        section(rows, "Weight and health");
+        intRow(rows, "Minimum Weight", presetDescription("Set to 0 to allow sickness. Use 0 to 63, below the maximum.", customPreset), () -> customPreset ? values.minimumWeight : effectiveValues.minimumWeight(), value -> values.minimumWeight = value, () -> customPreset);
+        intRow(rows, "Maximum Weight", presetDescription("Weight needed for the largest body size. Range 1 to 64, above the minimum.", customPreset), () -> customPreset ? values.maximumWeight : effectiveValues.maximumWeight(), value -> values.maximumWeight = value, () -> customPreset);
+        intRow(rows, "Success Streak", presetDescription("Consecutive successes needed to gain weight. Minimum 1. Each further success also counts.", customPreset), () -> customPreset ? values.positiveTaskStreakThreshold : effectiveValues.positiveTaskStreakThreshold(), value -> values.positiveTaskStreakThreshold = value, () -> customPreset);
+        intRow(rows, "Failure Streak", presetDescription("Consecutive failures needed to lose weight. Minimum 1. Each further failure also counts.", customPreset), () -> customPreset ? values.negativeTaskStreakThreshold : effectiveValues.negativeTaskStreakThreshold(), value -> values.negativeTaskStreakThreshold = value, () -> customPreset);
+        bool(rows, "Wild Animal Sickness", "Allow unbred animals to reach weight 0. Includes spawned animals. Requires a minimum of 0 and Bred Animals Only off.", () -> values.allowNonBredAnimalsToBecomeSick, value -> values.allowNonBredAnimalsToBecomeSick = value);
+        doubleRow(rows, "Sick Speed", "Speed multiplier at weight 0. Range 0.05 to 16. A value of 1 keeps normal speed.", () -> values.sickMovementSpeedMultiplier, value -> values.sickMovementSpeedMultiplier = value);
 
-        section(rows, "Comfort Search");
-        intRow(rows, "Search Radius", "Local search radius around each stop. Animals can explore up to two new areas.", () -> values.comfortSearchRadius, value -> values.comfortSearchRadius = value);
-        intRow(rows, "Vertical Search", "Vertical block search range around the animal.", () -> values.comfortVerticalSearch, value -> values.comfortVerticalSearch = value);
-        intRow(rows, "Space Retarget Ticks", "Recheck the chosen open spot after this many game ticks. Only replace it if blocked.", () -> values.comfortSpaceRetargetIntervalTicks, value -> values.comfortSpaceRetargetIntervalTicks = value);
-        intRow(rows, "Max Path Checks Per Search", "Maximum routes to try from one search area. Work is spread across ticks.", () -> values.comfortMaxPathChecksPerSearch, value -> values.comfortMaxPathChecksPerSearch = value);
-        intRow(rows, "Pathfinding Budget Per Tick", "Shared comfort pathfinding checks allowed each server tick.", () -> values.comfortPathfindingBudgetPerTick, value -> values.comfortPathfindingBudgetPerTick = value);
-        intRow(rows, "Searches Per Chunk", "Concurrent normal comfort searches starting in one chunk. Default 4, maximum 64.", () -> values.comfortSearchesPerChunk, value -> values.comfortSearchesPerChunk = value);
-        intRow(rows, "Searches Per Server", "Concurrent normal comfort searches across dimensions. Default 64, maximum 512.", () -> values.comfortSearchesPerServer, value -> values.comfortSearchesPerServer = value);
-        intRow(rows, "Rain Search Reserve", "Additional search capacity for rain shelter. Default 32, maximum 256.", () -> values.comfortRainSearchReserve, value -> values.comfortRainSearchReserve = value);
-        intRow(rows, "Comfort Memory Radius", "Use remembered spots up to 24 blocks away by default. 0 disables memory. Maximum 64.", () -> values.comfortMemoryRadius, value -> values.comfortMemoryRadius = value);
+        section(rows, "Comfort timing");
+        intRow(rows, "Task Delay", "Average ticks between attempts. Range 200 to 12,000,000. At normal game speed, 20 ticks take one second.", () -> values.comfortTaskAverageDelayTicks, value -> values.comfortTaskAverageDelayTicks = value);
+        intRow(rows, "Delay Variation", "Random variation in ticks around the task delay. Range 0 to 6,000,000. Set to 0 for a fixed delay.", () -> values.comfortTaskDelayJitterTicks, value -> values.comfortTaskDelayJitterTicks = value);
+        intRow(rows, "Travel Timeout", "Ticks to walk up to 16 steps. Longer routes get more time, up to the task limit. Range 20 to 12,000.", () -> values.comfortTaskReachTimeoutTicks, value -> values.comfortTaskReachTimeoutTicks = value);
+        intRow(rows, "Task Time Limit", "Maximum ticks per comfort task. Range 20 to 24,000.", () -> values.comfortMaxTaskTicks, value -> values.comfortMaxTaskTicks = value);
+        doubleRow(rows, "Comfort Walk Speed", "Speed multiplier while seeking comfort. Range 0.1 to 16.", () -> values.comfortMoveSpeed, value -> values.comfortMoveSpeed = value);
 
-        section(rows, "Hostile Avoidance");
-        intRow(rows, "Hostile Scare Radius", presetDescription("Distance around a farm animal scanned for scary mobs.", customPreset), () -> customPreset ? values.hostileScareRadius : effectiveValues.hostileScareRadius(), value -> values.hostileScareRadius = value, () -> customPreset);
-        intRow(rows, "Hostile Scan Interval", "Ticks between hostile scans.", () -> values.hostileScanIntervalTicks, value -> values.hostileScanIntervalTicks = value);
-        intRow(rows, "Hostile Scan Random Offset", "Extra randomized scan delay.", () -> values.hostileScanRandomOffsetTicks, value -> values.hostileScanRandomOffsetTicks = value);
-        intRow(rows, "Hostile Scare Cooldown", "Minimum ticks between new scare reactions.", () -> values.hostileScareCooldownTicks, value -> values.hostileScareCooldownTicks = value);
-        doubleRow(rows, "Hostile Flee Speed", "Movement speed while fleeing scary mobs.", () -> values.hostileFleeSpeed, value -> values.hostileFleeSpeed = value);
+        section(rows, "Comfort search");
+        intRow(rows, "Search Radius", "Blocks to search around each stop. Range 2 to 32. Animals can explore two more areas.", () -> values.comfortSearchRadius, value -> values.comfortSearchRadius = value);
+        intRow(rows, "Vertical Search", "Blocks to check above and below the animal. Range 1 to 16.", () -> values.comfortVerticalSearch, value -> values.comfortVerticalSearch = value);
+        intRow(rows, "Memory Radius", "Distance to remembered spots in blocks. Use 0 to 64. Set to 0 to disable memory.", () -> values.comfortMemoryRadius, value -> values.comfortMemoryRadius = value);
+        intRow(rows, "Space Recheck", "Ticks before checking an open spot again. Animals pick a new spot only if blocked. Range 10 to 12,000.", () -> values.comfortSpaceRetargetIntervalTicks, value -> values.comfortSpaceRetargetIntervalTicks = value);
 
-        section(rows, "Death Witnesses");
-        rows.add(new BooleanRow("Lose Weight When Hit", presetDescription("Animals lose weight and panic when damaged by a player.", customPreset), () -> customPreset ? values.loseWeightWhenHitByPlayer : effectiveValues.loseWeightWhenHitByPlayer(), value -> values.loseWeightWhenHitByPlayer = value, customPreset));
-        rows.add(new BooleanRow("Lose Weight From Witnessing Death", presetDescription("Animals lose weight and panic when seeing a player kill another farm animal.", customPreset), () -> customPreset ? values.loseWeightWhenWitnessingAnimalDeath : effectiveValues.loseWeightWhenWitnessingAnimalDeath(), value -> values.loseWeightWhenWitnessingAnimalDeath = value, customPreset));
-        intRow(rows, "Kill Witness Radius", "Distance used to find animals that witnessed a death.", () -> values.killWitnessRadius, value -> values.killWitnessRadius = value);
-        intRow(rows, "Maximum Witnesses", "Maximum nearby animals affected by one death.", () -> values.maxKillWitnesses, value -> values.maxKillWitnesses = value);
-        intRow(rows, "Frantic Duration Ticks", "How long witnesses run around after seeing a death.", () -> values.franticDurationTicks, value -> values.franticDurationTicks = value);
-        intRow(rows, "Frantic Repath Ticks", "How often frantic animals pick a new panic target.", () -> values.franticRepathTicks, value -> values.franticRepathTicks = value);
-        doubleRow(rows, "Frantic Move Speed", "Movement speed used while frantic.", () -> values.franticMoveSpeed, value -> values.franticMoveSpeed = value);
+        section(rows, "Scary mobs");
+        intRow(rows, "Scare Radius", presetDescription("Distance in blocks to check for scary mobs. Range 4 to 64.", customPreset), () -> customPreset ? values.hostileScareRadius : effectiveValues.hostileScareRadius(), value -> values.hostileScareRadius = value, () -> customPreset);
+        intRow(rows, "Scan Interval", "Ticks between checks for scary mobs. Shorter intervals take more server time. Range 5 to 12,000,000.", () -> values.hostileScanIntervalTicks, value -> values.hostileScanIntervalTicks = value);
+        intRow(rows, "Scan Variation", "Maximum extra ticks between scans. Range 0 to 6,000,000. Set to 0 for a fixed interval.", () -> values.hostileScanRandomOffsetTicks, value -> values.hostileScanRandomOffsetTicks = value);
+        intRow(rows, "Scare Cooldown", "Ticks before a scare can cost weight again. Range 1 to 12,000,000.", () -> values.hostileScareCooldownTicks, value -> values.hostileScareCooldownTicks = value);
+        doubleRow(rows, "Flee Speed", "Speed multiplier when fleeing scary mobs. Range 0.1 to 16.", () -> values.hostileFleeSpeed, value -> values.hostileFleeSpeed = value);
 
-        section(rows, "Debug");
-        bool(rows, "Detailed Debug Information", "Enables extra debug log messages and makes debug label tools more useful.", () -> values.enableDetailedDebugInformation, value -> values.enableDetailedDebugInformation = value);
+        section(rows, "Player actions and panic");
+        rows.add(new BooleanRow("Panic When Hit", presetDescription("A player hit causes panic and costs two weight points.", customPreset), () -> customPreset ? values.loseWeightWhenHitByPlayer : effectiveValues.loseWeightWhenHitByPlayer(), value -> values.loseWeightWhenHitByPlayer = value, customPreset));
+        rows.add(new BooleanRow("Panic After a Kill", presetDescription("Animals panic and lose two weight points if they see a player kill another farm animal.", customPreset), () -> customPreset ? values.loseWeightWhenWitnessingAnimalDeath : effectiveValues.loseWeightWhenWitnessingAnimalDeath(), value -> values.loseWeightWhenWitnessingAnimalDeath = value, customPreset));
+        intRow(rows, "Witness Radius", "Blocks around a kill to check for witnesses. Range 4 to 64.", () -> values.killWitnessRadius, value -> values.killWitnessRadius = value);
+        intRow(rows, "Witness Limit", "Animals checked for sight of each kill. Range 1 to 256.", () -> values.maxKillWitnesses, value -> values.maxKillWitnesses = value);
+        intRow(rows, "Panic Duration", "Ticks of panic after a hit or witnessed kill. Range 20 to 12,000,000.", () -> values.franticDurationTicks, value -> values.franticDurationTicks = value);
+        intRow(rows, "Panic Route Interval", "Ticks between route changes during panic. Range 5 to 12,000.", () -> values.franticRepathTicks, value -> values.franticRepathTicks = value);
+        doubleRow(rows, "Panic Speed", "Speed multiplier during panic. Range 0.1 to 16.", () -> values.franticMoveSpeed, value -> values.franticMoveSpeed = value);
+
+        section(rows, "Performance");
+        intRow(rows, "Routes per Search", "Routes to try per search area. Work can span several ticks. Range 1 to 64.", () -> values.comfortMaxPathChecksPerSearch, value -> values.comfortMaxPathChecksPerSearch = value);
+        intRow(rows, "Routes per Tick", "Shared limit on comfort path checks per server tick. Range 8 to 256.", () -> values.comfortPathfindingBudgetPerTick, value -> values.comfortPathfindingBudgetPerTick = value);
+        intRow(rows, "Searches per Chunk", "Active comfort searches started in one chunk. Range 1 to 64.", () -> values.comfortSearchesPerChunk, value -> values.comfortSearchesPerChunk = value);
+        intRow(rows, "Searches per Server", "Active comfort searches across all dimensions. Range 1 to 512.", () -> values.comfortSearchesPerServer, value -> values.comfortSearchesPerServer = value);
+        intRow(rows, "Shelter Searches", "Extra search slots reserved for rain shelter. Range 1 to 256.", () -> values.comfortRainSearchReserve, value -> values.comfortRainSearchReserve = value);
+        intRow(rows, "Feedback per Tick", "Sound and particle bursts per 16 by 16 area per tick. Range 0 to 1,024. Set to 0 for unlimited feedback.", () -> values.comfortFeedbackBudgetPerAreaTick, value -> values.comfortFeedbackBudgetPerAreaTick = value);
+
+        section(rows, "Diagnostics");
+        bool(rows, "Detailed Logging", "Log comfort searches and outcomes on the server. Large farms can produce many messages.", () -> values.enableDetailedDebugInformation, value -> values.enableDetailedDebugInformation = value);
         return rows;
     }
 
@@ -274,16 +373,30 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     }
 
     private void intRow(List<SettingRow> rows, String label, String description, IntSupplier getter, IntConsumer setter, BooleanSupplier active) {
-        rows.add(new IntRow(label, description, getter, setter, active));
+        rows.add(new NumberRow(label, description, () -> Integer.toString(getter.getAsInt()),
+                text -> setter.accept(Integer.parseInt(text)), active.getAsBoolean()));
     }
 
     private void doubleRow(List<SettingRow> rows, String label, String description, DoubleSupplier getter, DoubleConsumer setter) {
-        rows.add(new DoubleRow(label, description, getter, setter));
+        rows.add(new NumberRow(label, description, () -> Double.toString(getter.getAsDouble()), text -> {
+            double number = Double.parseDouble(text);
+            if (!Double.isFinite(number)) throw new NumberFormatException();
+            setter.accept(number);
+        }, true));
     }
 
-    private void resetAll() {
-        values.copyFrom(SaltsAnimalFarmConfig.DEFAULT);
-        apply("Reset all settings", true);
+    private void confirmReset() {
+        minecraft.setScreen(new ConfirmScreen(confirmed -> {
+            if (confirmed) {
+                values.copyFrom(SaltsAnimalFarmConfig.DEFAULT);
+                query = "";
+                mainScroll = 0;
+                apply("Restored all defaults", false);
+            }
+            minecraft.setScreen(this);
+        }, Component.literal("Reset all settings?"),
+                Component.literal("This restores every default, including the animal, threat and soft block lists."),
+                Component.literal("Reset All"), Component.literal("Cancel")));
     }
 
     private void resetList(MobListKind kind) {
@@ -295,7 +408,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     }
 
     private void setPreset(SaltsAnimalFarmConfig.Preset preset) {
-        values.setPreset(preset, previewDifficulty());
+        values.setPreset(preset);
         apply("Updated preset", true);
     }
 
@@ -303,12 +416,22 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         return minecraft == null || minecraft.level == null ? Difficulty.NORMAL : minecraft.level.getDifficulty();
     }
 
+    private String presetHelp(SaltsAnimalFarmConfig.Preset preset) {
+        return switch (preset) {
+            case DYNAMIC -> (minecraft.level == null ? "Follows world difficulty. The title screen previews Normal."
+                    : "Follows the current world difficulty.") + " Choose Custom to edit locked settings.";
+            case CUSTOM -> "Edit weight limits, streaks and fear responses. Other presets preserve these values.";
+            default -> "Uses " + preset.displayName() + " rules on every difficulty. Choose Custom to edit locked settings.";
+        };
+    }
+
     private static String presetDescription(String description, boolean editable) {
-        return editable ? description : description + " Select Custom to edit this value.";
+        return editable ? description : "Choose Custom to edit. " + description;
     }
 
     private void apply(String message, boolean rebuild) {
         Salts_animal_farm.updateConfig(values.toConfig());
+        values.copyFrom(Salts_animal_farm.CONFIG);
         status = message;
         if (rebuild) {
             init();
@@ -353,6 +476,9 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
             return null;
         }
         String idText = tag ? trimmed.substring(1) : trimmed;
+        if (idText.isEmpty() || idText.startsWith(":") || idText.endsWith(":")) {
+            return null;
+        }
         ResourceLocation id = ResourceLocation.tryParse(idText);
         if (id == null) {
             return null;
@@ -360,9 +486,9 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         return tag ? "#" + id : id.toString();
     }
 
-    private static String selectionSummary(List<String> values, String singular, String plural) {
+    private static String selectionSummary(List<String> values) {
         int count = values == null ? 0 : values.size();
-        return count + " " + (count == 1 ? singular : plural);
+        return Integer.toString(count);
     }
 
     private static String trimToWidth(Font font, String text, int width) {
@@ -376,10 +502,6 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
 
     private static String searchText(String... values) {
         return String.join(" ", values).toLowerCase(Locale.ROOT);
-    }
-
-    private static boolean matchesQuery(String searchable, String query) {
-        return query == null || query.isBlank() || searchable.contains(query.trim().toLowerCase(Locale.ROOT));
     }
 
     private static String idString(EntityType<?> type) {
@@ -396,6 +518,12 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
 
     private static String displayIdentifier(ResourceLocation id) {
         return id.toString();
+    }
+
+    private static String blockLabel(Block block) {
+        String name = block.getName().getString();
+        return idString(block).contains("_wall_") && !name.toLowerCase(Locale.ROOT).contains("wall")
+                ? name + " (wall)" : name;
     }
 
     private static String titleFromPath(String path) {
@@ -425,60 +553,6 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         return category.isFriendly() && category != MobCategory.MONSTER;
     }
 
-    private static boolean entityMatchesTag(EntityType<?> type, String entry) {
-        TagKey<EntityType<?>> tag = entityTag(entry);
-        return tag != null && BuiltInRegistries.ENTITY_TYPE.wrapAsHolder(type).is(tag);
-    }
-
-    private static TagKey<EntityType<?>> entityTag(String entry) {
-        if (!entry.startsWith("#")) {
-            return null;
-        }
-        ResourceLocation id = ResourceLocation.tryParse(entry.substring(1));
-        return id == null ? null : TagKey.create(Registries.ENTITY_TYPE, id);
-    }
-
-    private static List<String> expandEntityTag(String entry, EntityType<?> excludedType) {
-        TagKey<EntityType<?>> tag = entityTag(entry);
-        if (tag == null) {
-            return List.of();
-        }
-        return StreamSupport.stream(BuiltInRegistries.ENTITY_TYPE.getTagOrEmpty(tag).spliterator(), false)
-                .map(Holder::value)
-                .filter(type -> type != excludedType)
-                .filter(SaltsAnimalFarmConfigScreen::isConfigurableMob)
-                .sorted(Comparator.comparing(type -> type.getDescription().getString()))
-                .map(SaltsAnimalFarmConfigScreen::idString)
-                .toList();
-    }
-
-    private static boolean blockMatchesTag(Block block, String entry) {
-        TagKey<Block> tag = blockTag(entry);
-        return tag != null && BuiltInRegistries.BLOCK.wrapAsHolder(block).is(tag);
-    }
-
-    private static TagKey<Block> blockTag(String entry) {
-        if (!entry.startsWith("#")) {
-            return null;
-        }
-        ResourceLocation id = ResourceLocation.tryParse(entry.substring(1));
-        return id == null ? null : TagKey.create(Registries.BLOCK, id);
-    }
-
-    private static List<String> expandBlockTag(String entry, Block excludedBlock) {
-        TagKey<Block> tag = blockTag(entry);
-        if (tag == null) {
-            return List.of();
-        }
-        return StreamSupport.stream(BuiltInRegistries.BLOCK.getTagOrEmpty(tag).spliterator(), false)
-                .map(Holder::value)
-                .filter(block -> block != excludedBlock)
-                .filter(block -> block.asItem() != Items.AIR)
-                .sorted(Comparator.comparing(block -> new ItemStack(block).getHoverName().getString()))
-                .map(SaltsAnimalFarmConfigScreen::idString)
-                .toList();
-    }
-
     private static void drawOutline(GuiGraphics graphics, int x, int y, int width, int height, int color) {
         graphics.fill(x, y, x + width, y + 1, color);
         graphics.fill(x, y + height - 1, x + width, y + height, color);
@@ -495,27 +569,27 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     }
 
     private boolean scrollMain(double delta) {
-        List<SettingRow> rows = buildSettingsRows();
-        return setMainScroll(mainScroll + scrollDirection(delta), rows);
+        return delta != 0 && setMainScroll(mainScroll + scrollDirection(delta));
     }
 
-    private boolean setMainScroll(int scroll, List<SettingRow> rows) {
-        int next = clamp(scroll, 0, maxMainScroll(rows));
+    private boolean setMainScroll(int scroll) {
+        int next = clamp(scroll, 0, maxMainScroll(matches));
         if (next == mainScroll) {
             return false;
         }
+        if (getFocused() != search) setFocused(null);
         mainScroll = next;
-        init();
+        layoutRows();
         return true;
     }
 
     private int maxMainScroll(List<SettingRow> rows) {
-        int viewportHeight = Math.max(0, height - 38 - 32);
+        int viewportHeight = Math.max(0, height - FOOTER_HEIGHT - LIST_TOP);
         int trailingHeight = 0;
         for (int index = rows.size() - 1; index >= 0; index--) {
             trailingHeight += rows.get(index).height();
-            if (trailingHeight >= viewportHeight) {
-                return index;
+            if (trailingHeight > viewportHeight) {
+                return Math.min(index + 1, rows.size() - 1);
             }
         }
         return 0;
@@ -530,10 +604,10 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     }
 
     private boolean beginMainScrollbarDrag(double mouseX, double mouseY) {
-        List<SettingRow> rows = buildSettingsRows();
-        int listTop = 32;
-        int viewportHeight = Math.max(0, height - 38 - listTop);
-        int rowWidth = rowWidth(740);
+        List<SettingRow> rows = matches;
+        int listTop = LIST_TOP;
+        int viewportHeight = Math.max(0, height - FOOTER_HEIGHT - listTop);
+        int rowWidth = mainWidth();
         int rowX = (width - rowWidth) / 2;
         int maxScroll = maxMainScroll(rows);
         int contentHeight = totalSettingRowsHeight(rows);
@@ -550,12 +624,12 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     }
 
     private void updateMainScrollbarDrag(double mouseY) {
-        List<SettingRow> rows = buildSettingsRows();
-        int listTop = 32;
-        int viewportHeight = Math.max(0, height - 38 - listTop);
+        List<SettingRow> rows = matches;
+        int listTop = LIST_TOP;
+        int viewportHeight = Math.max(0, height - FOOTER_HEIGHT - listTop);
         int maxScroll = maxMainScroll(rows);
         int thumbHeight = scrollbarThumbHeight(viewportHeight, totalSettingRowsHeight(rows));
-        setMainScroll(scrollForScrollbarMouse(mouseY, listTop, viewportHeight, thumbHeight, mainScrollbarDragOffset, maxScroll), rows);
+        setMainScroll(scrollForScrollbarMouse(mouseY, listTop, viewportHeight, thumbHeight, mainScrollbarDragOffset, maxScroll));
     }
 
     private void renderScrollbar(GuiGraphics graphics, int x, int y, int viewportHeight, int contentHeight, int maxScroll, int scroll, int mouseX, int mouseY, boolean dragging) {
@@ -612,33 +686,61 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         return Math.max(min, Math.min(max, value));
     }
 
-    private void showTooltip(GuiGraphics graphics, List<Component> lines, int mouseX, int mouseY) {
-        graphics.renderComponentTooltip(font, lines, mouseX, mouseY);
-    }
-
     private abstract class SettingRow {
         final String label;
         final String description;
+        final String searchable;
+        AbstractWidget control;
+        private String visibleLabel;
+        private String firstLine;
+        private String secondLine;
+        private List<FormattedCharSequence> tooltip;
 
         SettingRow(String label, String description) {
             this.label = label;
             this.description = description;
+            this.searchable = searchText(label, description);
         }
 
         int height() {
-            return 38;
+            return 40;
         }
 
-        void render(GuiGraphics graphics, int x, int y, int width, int mouseX, int mouseY) {
-            boolean hovered = mouseX >= x && mouseX < x + width && mouseY >= y && mouseY < y + height() - 2;
+        void prepare() {
+            int controlWidth = clamp(mainWidth() / 4, 82, 112);
+            int right = (width + mainWidth()) / 2 - 6;
+            control = addWidget(createControl(right - controlWidth, controlWidth));
+            int available = mainWidth() - controlWidth - 22;
+            visibleLabel = trimToWidth(font, label, available);
+            String text = description;
+            // Use a complete short explanation when the full help would be clipped.
+            if (font.split(Component.literal(text), available).size() > 2) {
+                int stop = description.indexOf(". ");
+                if (stop > 0) text = description.substring(0, stop + 1);
+            }
+            firstLine = font.plainSubstrByWidth(text, available);
+            if (firstLine.length() < text.length() && text.charAt(firstLine.length()) != ' ') {
+                int space = firstLine.lastIndexOf(' ');
+                if (space > 0) firstLine = firstLine.substring(0, space);
+            }
+            secondLine = trimToWidth(font, text.substring(firstLine.length()).stripLeading(), available);
+            tooltip = font.split(Component.literal(label + "\n" + description), Math.min(width - 48, 250));
+        }
+
+        void render(GuiGraphics graphics, int x, int y, int width, boolean hovered) {
             graphics.fill(x, y + 1, x + width, y + height() - 2, hovered ? ROW_HOVER_BACKGROUND : ROW_BACKGROUND);
-            int controlX = x + width - 124;
-            int labelWidth = Math.max(70, controlX - x - 20);
-            graphics.drawString(font, Component.literal(trimToWidth(font, label, labelWidth)), x + 8, y + 6, NORMAL_TEXT);
-            graphics.drawString(font, Component.literal(trimToWidth(font, description, labelWidth)), x + 8, y + 19, MUTED_TEXT);
+            graphics.drawString(font, visibleLabel, x + 8, y + 4, control.active ? NORMAL_TEXT : SECTION_TEXT);
+            graphics.drawString(font, firstLine, x + 8, y + 16, MUTED_TEXT);
+            graphics.drawString(font, secondLine, x + 8, y + 26, MUTED_TEXT);
         }
 
-        abstract void addControl(int x, int y, int width, int controlWidth);
+        abstract AbstractWidget createControl(int x, int width);
+
+        Button button(String value, Button.OnPress action, int x, int width) {
+            return Button.builder(Component.literal(value), action)
+                    .createNarration(defaultText -> Component.literal(label + ", ").append(defaultText.get()))
+                    .bounds(x, 0, width, 20).build();
+        }
     }
 
     private final class SectionRow extends SettingRow {
@@ -648,16 +750,20 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
 
         @Override
         int height() {
-            return 24;
+            return 20;
         }
 
         @Override
-        void render(GuiGraphics graphics, int x, int y, int width, int mouseX, int mouseY) {
-            graphics.drawString(font, Component.literal(label), x + 8, y + 8, SECTION_TEXT);
+        void render(GuiGraphics graphics, int x, int y, int width, boolean hovered) {
+            graphics.drawString(font, label, x + 8, y + 6, SECTION_TEXT);
         }
 
         @Override
-        void addControl(int x, int y, int width, int controlWidth) {
+        void prepare() {}
+
+        @Override
+        AbstractWidget createControl(int x, int width) {
+            return null;
         }
     }
 
@@ -674,13 +780,14 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         }
 
         @Override
-        void addControl(int x, int y, int width, int controlWidth) {
-            addRenderableWidget(Button.builder(Component.literal(getter.getAsBoolean() ? "On" : "Off"), button -> {
-                        setter.accept(!getter.getAsBoolean());
-                        apply("Updated " + label.toLowerCase(Locale.ROOT), true);
-                    })
-                    .bounds(x + width - controlWidth, y + 9, controlWidth, 20)
-                    .build()).active = active;
+        AbstractWidget createControl(int x, int width) {
+            Button toggle = button(getter.getAsBoolean() ? "On" : "Off", button -> {
+                setter.accept(!getter.getAsBoolean());
+                apply("Updated " + label.toLowerCase(Locale.ROOT), false);
+                button.setMessage(Component.literal(getter.getAsBoolean() ? "On" : "Off"));
+            }, x, width);
+            toggle.active = active;
+            return toggle;
         }
     }
 
@@ -693,19 +800,17 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         }
 
         @Override
-        void addControl(int x, int y, int width, int controlWidth) {
-            addRenderableWidget(Button.builder(Component.literal(preset.displayName()), button -> setPreset(preset.next()))
-                    .bounds(x + width - controlWidth, y + 9, controlWidth, 20)
-                    .build());
+        AbstractWidget createControl(int x, int width) {
+            return button(preset.displayName(), button -> setPreset(preset.next()), x, width);
         }
     }
 
-    private final class IntRow extends SettingRow {
-        private final IntSupplier getter;
-        private final IntConsumer setter;
-        private final BooleanSupplier active;
+    private final class NumberRow extends SettingRow {
+        private final Supplier<String> getter;
+        private final Consumer<String> setter;
+        private final boolean active;
 
-        IntRow(String label, String description, IntSupplier getter, IntConsumer setter, BooleanSupplier active) {
+        NumberRow(String label, String description, Supplier<String> getter, Consumer<String> setter, boolean active) {
             super(label, description);
             this.getter = getter;
             this.setter = setter;
@@ -713,59 +818,57 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         }
 
         @Override
-        void addControl(int x, int y, int width, int controlWidth) {
-            EditBox box = new EditBox(font, x + width - 96, y + 9, 96, 20, Component.literal(label));
-            box.setMaxLength(12);
-            box.setTextColor(NORMAL_TEXT);
-            box.setTextColorUneditable(MUTED_TEXT);
-            box.setEditable(active.getAsBoolean());
-            box.active = active.getAsBoolean();
-            box.setValue(Integer.toString(getter.getAsInt()));
-            box.setResponder(text -> {
-                if (!box.isActive()) {
-                    return;
-                }
-                try {
-                    setter.accept(Integer.parseInt(text.trim()));
-                    box.setTextColor(NORMAL_TEXT);
-                    apply("Updated " + label.toLowerCase(Locale.ROOT), false);
-                } catch (NumberFormatException exception) {
-                    box.setTextColor(ERROR_TEXT);
-                    status = "Invalid number: " + label;
-                }
-            });
-            addRenderableWidget(box);
+        AbstractWidget createControl(int x, int width) {
+            return new NumberField(this, x, width);
         }
     }
 
-    private final class DoubleRow extends SettingRow {
-        private final DoubleSupplier getter;
-        private final DoubleConsumer setter;
+    // A partial edit must never update another setting, e.g. raise the maximum weight.
+    private final class NumberField extends EditBox {
+        private final NumberRow row;
 
-        DoubleRow(String label, String description, DoubleSupplier getter, DoubleConsumer setter) {
-            super(label, description);
-            this.getter = getter;
-            this.setter = setter;
+        NumberField(NumberRow row, int x, int width) {
+            super(SaltsAnimalFarmConfigScreen.this.font, x, 0, width, 20, Component.literal(row.label));
+            this.row = row;
+            setMaxLength(32);
+            setEditable(row.active);
+            active = row.active;
+            setTextColorUneditable(MUTED_TEXT);
+            restore();
+            setResponder(text -> {
+                setTextColor(NORMAL_TEXT);
+                status = changed() ? "Enter to save. Esc to cancel." : defaultStatus();
+            });
+        }
+
+        private boolean changed() {
+            return !getValue().equals(row.getter.get());
+        }
+
+        private void restore() {
+            setValue(row.getter.get());
+            setTextColor(NORMAL_TEXT);
         }
 
         @Override
-        void addControl(int x, int y, int width, int controlWidth) {
-            EditBox box = new EditBox(font, x + width - 96, y + 9, 96, 20, Component.literal(label));
-            box.setMaxLength(12);
-            box.setTextColor(NORMAL_TEXT);
-            box.setTextColorUneditable(NORMAL_TEXT);
-            box.setValue(Double.toString(getter.getAsDouble()));
-            box.setResponder(text -> {
-                try {
-                    setter.accept(Double.parseDouble(text.trim()));
-                    box.setTextColor(NORMAL_TEXT);
-                    apply("Updated " + label.toLowerCase(Locale.ROOT), false);
-                } catch (NumberFormatException exception) {
-                    box.setTextColor(ERROR_TEXT);
-                    status = "Invalid number: " + label;
-                }
-            });
-            addRenderableWidget(box);
+        public void setFocused(boolean focused) {
+            if (!focused && isFocused() && !commit()) {
+                restore();
+                status = "Invalid " + row.label.toLowerCase(Locale.ROOT) + ". Kept " + row.getter.get();
+            }
+            super.setFocused(focused);
+        }
+
+        private boolean commit() {
+            if (!changed()) return true;
+            if (!values.trySetNumber(getValue(), row.setter)) {
+                setTextColor(ERROR_TEXT);
+                status = "Invalid value. Hover for limits or press Esc.";
+                return false;
+            }
+            restore();
+            apply("Updated " + row.label.toLowerCase(Locale.ROOT), false);
+            return true;
         }
     }
 
@@ -780,16 +883,14 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         }
 
         @Override
-        void addControl(int x, int y, int width, int controlWidth) {
-            addRenderableWidget(Button.builder(Component.literal("Edit (" + summary.get() + ")"), button -> action.run())
-                    .bounds(x + width - controlWidth, y + 9, controlWidth, 20)
-                    .build());
+        AbstractWidget createControl(int x, int width) {
+            return button("Edit (" + summary.get() + ")", button -> action.run(), x, width);
         }
     }
 
     private enum MobListKind {
-        FARM_ANIMALS("Farm Animals", "Passive Only"),
-        SCARY_MOBS("Scary Mobs", "Hostile Only");
+        FARM_ANIMALS("Farm Animals", "Passive only"),
+        SCARY_MOBS("Scary Mobs", "Monsters only");
 
         private final String title;
         private final String filterLabel;
@@ -800,94 +901,194 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         }
     }
 
-    private final class MobPickerScreen extends Screen {
-    private final UiMemo memo = new UiMemo();
-        private final SaltsAnimalFarmConfigScreen owner;
-        private final MobListKind kind;
-        private int scroll;
-        private boolean scrollbarDragging;
-        private int scrollbarDragOffset;
+    /** The picker header stays mounted while search, scrolling and selection update only visible rows. */
+    private abstract class PickerScreen extends Screen {
+        private static final int TOP = 60;
+        private static final int GAP = 6;
+        private final List<PickerRow> rows = new ArrayList<>();
+        private final List<Button> rowButtons = new ArrayList<>();
+        private final List<Cell> cells = new ArrayList<>();
+        private record Cell(boolean selected, ItemStack stack, Component tooltip) {}
+        final UiMemo memo = new UiMemo();
+        final SaltsAnimalFarmConfigScreen owner;
+        final MobListKind kind;
+        final PickerTags<?> tags;
         private boolean filterEnabled = true;
-        private boolean addingCustom;
-        private String customDraft = "";
         private String query = "";
+        private String needle = "";
+        private String feedback = "";
         private EditBox searchBox;
-        private EditBox customInput;
+        private int scroll;
+        private int maxScroll;
+        private int contentHeight;
+        private int visibleRows;
+        private boolean draggingBar;
+        private int dragOffset;
+        private Object catalogRevision;
 
-        MobPickerScreen(SaltsAnimalFarmConfigScreen owner, MobListKind kind) {
-            super(Component.literal(kind.title));
+        PickerScreen(SaltsAnimalFarmConfigScreen owner, MobListKind kind) {
+            super(Component.literal(kind == null ? "Soft Blocks" : kind.title));
             this.owner = owner;
             this.kind = kind;
+            this.tags = kind == null ? new PickerTags<>(memo, BuiltInRegistries.BLOCK)
+                    : new PickerTags<>(memo, BuiltInRegistries.ENTITY_TYPE);
+        }
+
+        abstract List<String> entries();
+        abstract void saveEntries(Collection<String> entries);
+        abstract void resetEntries();
+        abstract void buildRows();
+        abstract ItemStack preview(Choice choice);
+
+        final Set<String> selection() {
+            List<String> configured = entries();
+            return memo.get("selection", configured, () -> {
+                Set<String> result = new LinkedHashSet<>();
+                for (String entry : configured) {
+                    String normalized = normalizeCustomEntry(entry, true);
+                    result.add(normalized == null ? entry : normalized);
+                }
+                return result;
+            });
+        }
+
+        private List<String> matchingTags(Choice choice) {
+            return choice.entry.startsWith("#") ? List.of() : tags.matchingTags(selection(), choice.entry);
+        }
+
+        private void toggle(Choice choice) {
+            if (choice.source == null) {
+                confirmDelete(choice.entry);
+                return;
+            }
+            LinkedHashSet<String> next = new LinkedHashSet<>(selection());
+            List<String> matching = matchingTags(choice);
+            if (!matching.isEmpty()) {
+                minecraft.setScreen(new ConfirmScreen(confirmed -> {
+                    if (confirmed) {
+                        next.removeAll(matching);
+                        for (String tag : matching) next.addAll(tags.members(tag));
+                        next.remove(choice.entry);
+                        saveEntries(next);
+                        feedback = "Tag selection updated";
+                    }
+                    minecraft.setScreen(this);
+                }, Component.literal("Remove one tag member?"),
+                        Component.literal("This replaces the matching tags with their other members. Future tag changes will no longer apply."),
+                        Component.literal("Remove"), Component.literal("Cancel")));
+                return;
+            }
+            boolean removed = next.remove(choice.entry);
+            if (!removed) next.add(choice.entry);
+            saveEntries(next);
+            feedback = removed ? "Entry removed" : "Entry added";
+            refreshButtons();
+        }
+
+        final boolean matches(Choice choice) {
+            return choice.searchable.contains(needle);
+        }
+
+        final boolean visibleMob(boolean passive) {
+            return !filterEnabled || passive == (kind == MobListKind.FARM_ANIMALS);
+        }
+
+        private int listWidth() {
+            return Math.min(kind == null ? 780 : 680, width - 40);
+        }
+
+        private int left() {
+            return (width - listWidth()) / 2;
+        }
+
+        private int columns() {
+            return kind == null ? Math.max(1, (listWidth() + GAP) / (88 + GAP)) : 1;
+        }
+
+        private int cellWidth() {
+            return (listWidth() + GAP) / columns() - GAP;
+        }
+
+        private int itemHeight() {
+            return kind == null ? 56 : 44;
+        }
+
+        private int viewport() {
+            return height - TOP - 36;
         }
 
         @Override
         protected void init() {
             clearWidgets();
-            int left = Math.max(20, width / 2 - Math.min(420, width - 40) / 2);
-            int filterWidth = Math.min(130, Math.max(100, width / 3));
-            addRenderableWidget(Button.builder(Component.literal(kind.filterLabel + ": " + (filterEnabled ? "On" : "Off")), button -> {
-                        filterEnabled = !filterEnabled;
-                        scroll = 0;
-                        init();
-                    })
-                    .bounds(left, 34, filterWidth, 20)
-                    .build());
+            rowButtons.clear();
+            draggingBar = false;
+            int headerWidth = Math.min(514, width - 24);
+            int x = (width - headerWidth) / 2;
+            int right = x + headerWidth;
+            if (kind != null) {
+                int filterWidth = Math.min(128, Math.max(106, font.width(filterLabel()) + 16));
+                addRenderableWidget(Button.builder(Component.literal(filterLabel()), button -> {
+                    filterEnabled = !filterEnabled;
+                    feedback = "";
+                    button.setMessage(Component.literal(filterLabel()));
+                    scroll = 0;
+                    refreshRows();
+                }).bounds(x, 33, filterWidth, 20).build());
+                x += filterWidth + GAP;
+            }
 
-            int searchWidth = Math.min(210, Math.max(120, width - left - filterWidth - 140));
-            searchBox = new EditBox(font, left + filterWidth + 8, 34, searchWidth, 20, Component.literal("Search mobs"));
-            searchBox.setHint(Component.literal("Search mobs"));
+            String hint = kind == null ? "Search blocks and tags" : "Search mobs";
+            searchBox = new EditBox(font, x, 33, right - x - 84 - GAP, 20, Component.literal(hint));
+            searchBox.setMaxLength(512);
+            searchBox.setHint(Component.literal(hint));
             searchBox.setValue(query);
             searchBox.setResponder(value -> {
                 query = value;
+                feedback = "";
                 scroll = 0;
-                init();
+                refreshRows();
             });
             addRenderableWidget(searchBox);
+            addRenderableWidget(Button.builder(Component.literal("Add Custom"), button ->
+                    minecraft.setScreen(new AddEntryScreen())).bounds(right - 84, 33, 84, 20).build());
 
-            addRenderableWidget(Button.builder(Component.literal(addingCustom ? "Close" : "Add Custom"), button -> {
-                        addingCustom = !addingCustom;
-                        init();
-                    })
-                    .bounds(Math.max(20, width - 116), 34, 96, 20)
-                    .build());
-
-            int listTop = addingCustom ? 90 : 62;
-            if (addingCustom) {
-                customInput = new EditBox(font, left, 62, Math.min(260, width - left - 140), 20, Component.literal("Custom entity"));
-                customInput.setHint(Component.literal("modname:entity"));
-                customInput.setValue(customDraft);
-                customInput.setResponder(value -> customDraft = value);
-                addRenderableWidget(customInput);
-                addRenderableWidget(Button.builder(Component.literal("Add"), button -> submitCustomEntry())
-                        .bounds(customInput.getX() + customInput.getWidth() + 8, 62, 54, 20)
-                        .build());
-            }
-
-            List<MobRow> rows = mobRows();
-            scroll = clamp(scroll, 0, Math.max(0, rows.size() - visibleMobRows(listTop)));
-            addMobRowButtons(rows, listTop);
-
-            addRenderableWidget(Button.builder(Component.literal("Reset List"), button -> {
-                        owner.resetList(kind);
-                        scroll = 0;
-                        init();
-                    })
-                    .bounds(width / 2 - 104, height - 28, 100, 20)
-                    .build());
-            addRenderableWidget(Button.builder(Component.literal("Done"), button -> minecraft.setScreen(owner))
-                    .bounds(width / 2 + 4, height - 28, 100, 20)
-                    .build());
+            addRenderableOnly(this::renderRows);
+            addRenderableWidget(Button.builder(Component.literal("Reset List"), button -> confirmReset())
+                    .bounds(width / 2 - 104, height - 28, 100, 20).build());
+            addRenderableWidget(Button.builder(Component.literal("Done"), button -> onClose())
+                    .bounds(width / 2 + 4, height - 28, 100, 20).build());
+            refreshRows();
         }
 
-        @Override
-        public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-            graphics.fill(0, 0, width, height, 0xC0101010);
-            int listTop = addingCustom ? 90 : 62;
-            renderMobRows(graphics, mouseX, mouseY, listTop);
-            super.render(graphics, mouseX, mouseY, partialTick);
-            renderMobTooltip(graphics, mouseX, mouseY, listTop);
-            graphics.drawCenteredString(font, title, width / 2, 10, 0xFFFFFFFF);
-            graphics.drawCenteredString(font, Component.literal(owner.status), width / 2, 22, owner.status.startsWith("Invalid") ? ERROR_TEXT : MUTED_TEXT);
+        private String filterLabel() {
+            return kind.filterLabel + (filterEnabled ? ": On" : ": Off");
+        }
+
+        private void confirmReset() {
+            minecraft.setScreen(new ConfirmScreen(confirmed -> {
+                if (confirmed) {
+                    resetEntries();
+                    feedback = "Defaults restored";
+                    scroll = 0;
+                    query = "";
+                }
+                minecraft.setScreen(this);
+            }, Component.literal("Reset " + title.getString() + "?"),
+                    Component.literal("Replace this list with its defaults? Custom entries in this list will be removed."),
+                    Component.literal("Reset List"), Component.literal("Cancel")));
+        }
+
+        final void confirmDelete(String entry) {
+            minecraft.setScreen(new ConfirmScreen(confirmed -> {
+                if (confirmed) {
+                    LinkedHashSet<String> next = new LinkedHashSet<>(entries());
+                    next.remove(entry);
+                    saveEntries(next);
+                    feedback = "Entry removed";
+                }
+                minecraft.setScreen(this);
+            }, Component.literal("Remove from " + title.getString() + "?"),
+                    Component.literal(entry), Component.literal("Remove"), Component.literal("Cancel")));
         }
 
         @Override
@@ -896,405 +1097,209 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         }
 
         @Override
-        public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-            if (scrollMobRows(scrollY)) {
+        public void tick() {
+            super.tick();
+            // UiMemo discards this token together with the catalogs after a language or tag reload.
+            if (catalogRevision != memo.get("revision", 0, Object::new)) refreshRows();
+        }
+
+        final void addChoices(String heading, List<Choice> choices) {
+            if (choices.isEmpty()) return;
+            if (heading != null) rows.add(new PickerRow(heading, List.of(), 16));
+            int count = columns();
+            for (int i = 0; i < choices.size(); i += count) {
+                rows.add(new PickerRow(null, choices.subList(i, Math.min(i + count, choices.size())), itemHeight()));
+            }
+        }
+
+        final void refreshRows() {
+            catalogRevision = memo.get("revision", 0, Object::new);
+            needle = query.strip().toLowerCase(Locale.ROOT);
+            rows.clear();
+            buildRows();
+            contentHeight = 0;
+            for (PickerRow row : rows) contentHeight += row.height;
+
+            // Only complete rows can receive input. Start the final page at the earliest row that fits.
+            int remaining = viewport();
+            maxScroll = rows.size();
+            while (maxScroll > 0 && rows.get(maxScroll - 1).height <= remaining) {
+                remaining -= rows.get(--maxScroll).height;
+            }
+            scroll = clamp(scroll, 0, maxScroll);
+            refreshButtons();
+        }
+
+        private void refreshButtons() {
+            int focused = rowButtons.indexOf(getFocused());
+            if (focused >= 0) setFocused(null);
+            rowButtons.forEach(this::removeWidget);
+            rowButtons.clear();
+            cells.clear();
+            visibleRows = 0;
+            int y = TOP;
+            for (int index = scroll; index < rows.size(); index++) {
+                PickerRow row = rows.get(index);
+                if (y + row.height > TOP + viewport()) break;
+                if (row.heading != null && y + row.height + itemHeight() > TOP + viewport()) break;
+                visibleRows++;
+                for (int i = 0; i < row.choices.size(); i++) {
+                    Choice choice = row.choices.get(i);
+                    int x = left() + i * (cellWidth() + GAP);
+                    List<String> tags = matchingTags(choice);
+                    boolean active = choice.source == null || selection().contains(choice.entry) || !tags.isEmpty();
+                    String state = active ? "Selected" : "Not selected";
+                    if (!tags.isEmpty()) state = "Included by " + String.join(", ", tags);
+                    if (minecraft.level == null && (choice.entry.startsWith("#") || !tags.isEmpty()))
+                        state += "\nBundled tags shown. World data packs may differ.";
+                    Component tooltip = Component.literal(choice.description(state));
+                    ItemStack stack = memo.get("preview:" + choice.entry, 0, () -> {
+                        try {
+                            return preview(choice);
+                        } catch (RuntimeException unavailable) {
+                            return ItemStack.EMPTY;
+                        }
+                    });
+                    cells.add(new Cell(active, stack, tooltip));
+                    String action = active ? "Remove" : "Add";
+                    int bx = kind == null ? x + (cellWidth() - 68) / 2 : x + cellWidth() - 76;
+                    int by = y + (kind == null ? 32 : 11);
+                    Button button = Button.builder(Component.literal(action), ignored -> toggle(choice))
+                            .bounds(bx, by, 68, 18)
+                            .createNarration(ignored -> Component.literal(action + " " + choice.label + " (" + choice.entry + ")"))
+                            .tooltip(Tooltip.create(tooltip))
+                            .build();
+                    rowButtons.add(addRenderableWidget(button));
+                }
+                y += row.height;
+            }
+            if (focused >= 0 && !rowButtons.isEmpty()) setFocused(rowButtons.get(Math.min(focused, rowButtons.size() - 1)));
+        }
+
+        @Override
+        public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+
+            super.render(graphics, mouseX, mouseY, partialTick);
+            graphics.drawCenteredString(font, title, width / 2, 6, 0xFFFFFFFF);
+            int count = selection().size();
+            String detail = feedback.isEmpty() ? "Changes save locally" : feedback;
+            String message = count + (count == 1 ? " entry" : " entries") + "  |  " + detail;
+            graphics.drawCenteredString(font, trimToWidth(font, message, width - 16), width / 2, 19, MUTED_TEXT);
+            if (rows.isEmpty()) {
+                graphics.drawCenteredString(font, "No matches", width / 2, TOP + viewport() / 2 - 10, NORMAL_TEXT);
+                String help = kind != null && filterEnabled ? "Try another search or turn off the filter." : "Try a different name or ID.";
+                graphics.drawCenteredString(font, help, width / 2, TOP + viewport() / 2 + 4, MUTED_TEXT);
+            }
+        }
+
+        private void renderRows(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+            int y = TOP;
+            int cellIndex = 0;
+            for (int index = scroll; index < scroll + visibleRows; index++) {
+                PickerRow row = rows.get(index);
+                if (row.heading != null) graphics.drawString(font, row.heading, left() + 4, y + 3, SECTION_TEXT);
+                for (int i = 0; i < row.choices.size(); i++) {
+                    Choice choice = row.choices.get(i);
+                    int x = left() + i * (cellWidth() + GAP);
+                    boolean hovered = mouseX >= x && mouseX < x + cellWidth() && mouseY >= y && mouseY < y + row.height - 3;
+                    Cell cell = cells.get(cellIndex++);
+                    boolean active = cell.selected;
+                    ItemStack stack = cell.stack;
+                    if (kind == null) {
+                        graphics.fill(x, y, x + cellWidth(), y + row.height - 3, hovered ? CARD_HOVER_BACKGROUND : CARD_BACKGROUND);
+                        drawOutline(graphics, x, y, cellWidth(), row.height - 3, active ? SELECTED_GREEN : DARK_OUTLINE);
+                        int center = x + cellWidth() / 2;
+                        int labelWidth = cellWidth() - 8;
+                        if (!stack.isEmpty()) {
+                            graphics.renderItem(stack, center - 8, y + 2);
+                        } else {
+                            String detail = choice.source == null ? choice.detail : "Tag";
+                            graphics.drawCenteredString(font, trimToWidth(font, detail, labelWidth), center, y + 6, MUTED_TEXT);
+                        }
+                        graphics.drawCenteredString(font, trimToWidth(font, choice.label, labelWidth), center, y + 20,
+                                active ? SELECTED_GREEN : NORMAL_TEXT);
+                    } else {
+                        graphics.fill(x, y, x + cellWidth(), y + row.height - 3, hovered ? ROW_HOVER_BACKGROUND : ROW_BACKGROUND);
+                        if (active) graphics.fill(x, y, x + 3, y + row.height - 3, SELECTED_GREEN);
+                        int textX = x + 10;
+                        if (!stack.isEmpty()) {
+                            graphics.renderItem(stack, x + 9, y + 12);
+                            textX += 23;
+                        }
+                        int labelWidth = x + cellWidth() - textX - 84;
+                        graphics.drawString(font, trimToWidth(font, choice.label, labelWidth), textX, y + 9, active ? SELECTED_GREEN : NORMAL_TEXT);
+                        graphics.drawString(font, trimToWidth(font, choice.detail, labelWidth), textX, y + 22, MUTED_TEXT);
+                    }
+                    if (hovered && (kind == null ? mouseY < y + 32 : mouseX < x + cellWidth() - 76)) {
+                        setTooltipForNextRenderPass(font.split(cell.tooltip, Math.min(220, width / 2 - 20)));
+                    }
+                }
+                y += row.height;
+            }
+            renderScrollbar(graphics, scrollbarX(left(), listWidth()), TOP, viewport(), contentHeight,
+                    maxScroll, scroll, mouseX, mouseY, draggingBar);
+        }
+
+        private void scrollTo(int next) {
+            int adjusted = clamp(next, 0, maxScroll);
+            if (scroll != adjusted) {
+                scroll = adjusted;
+                refreshButtons();
+            }
+        }
+
+        @Override
+        public void setFocused(GuiEventListener next) {
+            // A click can replace its own button. Do not let a removed widget regain focus.
+            if (getFocused() != next && (next == null || children().contains(next))) super.setFocused(next);
+        }
+
+        @Override
+        public boolean keyPressed(int key, int scanCode, int modifiers) {
+            if (key == InputConstants.KEY_ESCAPE && searchBox.isFocused() && !query.isEmpty()) {
+                searchBox.setValue("");
                 return true;
             }
-            return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+            if (key == InputConstants.KEY_F && hasControlDown()) {
+                setFocused(searchBox);
+                searchBox.setCursorPosition(query.length());
+                searchBox.setHighlightPos(0);
+                return true;
+            }
+            if (key == InputConstants.KEY_PAGEDOWN || key == InputConstants.KEY_PAGEUP) {
+                scrollTo(scroll + Math.max(1, visibleRows) * (key == InputConstants.KEY_PAGEDOWN ? 1 : -1));
+                return true;
+            }
+            return super.keyPressed(key, scanCode, modifiers);
+        }
+
+        @Override
+        public boolean mouseScrolled(double mouseX, double mouseY, double horizontal, double delta) {
+            if (delta == 0 || maxScroll == 0) return false;
+            scrollTo(scroll + scrollDirection(delta));
+            return true;
         }
 
         @Override
         public boolean mouseClicked(double mouseX, double mouseY, int button) {
-            if (button == 0 && beginScrollbarDrag(mouseX, mouseY)) {
-                return true;
-            }
-            return super.mouseClicked(mouseX, mouseY, button);
-        }
-
-        @Override
-        public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
-            if (button == 0 && scrollbarDragging) {
+            if (button == 0 && isInScrollbar(mouseX, mouseY, scrollbarX(left(), listWidth()), TOP, viewport(), contentHeight, maxScroll)) {
+                int thumb = scrollbarThumbHeight(viewport(), contentHeight);
+                int y = scrollbarThumbY(TOP, viewport(), thumb, scroll, maxScroll);
+                dragOffset = mouseY >= y && mouseY < y + thumb ? (int) mouseY - y : thumb / 2;
+                draggingBar = true;
                 updateScrollbarDrag(mouseY);
                 return true;
             }
-            return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
-        }
-
-        @Override
-        public boolean mouseReleased(double mouseX, double mouseY, int button) {
-            if (button == 0 && scrollbarDragging) {
-                scrollbarDragging = false;
-                return true;
-            }
-            return super.mouseReleased(mouseX, mouseY, button);
-        }
-
-        private List<MobRow> mobRows() {
-            return memo.get("mobRows", List.of(Salts_animal_farm.CONFIG, width, height, query, filterEnabled), this::uncachedmobRows);
-        }
-
-        private List<MobRow> uncachedmobRows() {
-            List<MobRow> rows = new ArrayList<>();
-            for (String entry : customMobEntries()) {
-                if (matchesQuery(searchText(entry, "custom"), query)) {
-                    rows.add(MobRow.custom(entry));
-                }
-            }
-            allMobOptions().stream()
-                    .filter(option -> switch (kind) {
-                        case FARM_ANIMALS -> !filterEnabled || option.passive();
-                        case SCARY_MOBS -> !filterEnabled || !option.passive();
-                    })
-                    .filter(option -> matchesQuery(option.searchable(), query))
-                    .forEach(option -> rows.add(MobRow.option(option)));
-            return rows;
-        }
-
-        private List<MobOption> allMobOptions() {
-            return memo.get("allMobOptions", "catalog", this::uncachedallMobOptions);
-        }
-
-        private List<MobOption> uncachedallMobOptions() {
-            return BuiltInRegistries.ENTITY_TYPE.entrySet()
-                    .stream()
-                    .map(Map.Entry::getValue)
-                    .filter(SaltsAnimalFarmConfigScreen::isConfigurableMob)
-                    .map(type -> new MobOption(type, type.getDescription().getString(), idString(type), isPassiveMob(type), searchText(type.getDescription().getString(), idString(type))))
-                    .sorted(Comparator.comparing(option -> option.name.toLowerCase(Locale.ROOT)))
-                    .toList();
-        }
-
-        private List<String> customMobEntries() {
-            return owner.currentEntries(kind).stream()
-                    .filter(entry -> !isKnownMobEntry(entry))
-                    .toList();
-        }
-
-        private boolean isKnownMobEntry(String entry) {
-            if (entry.startsWith("#")) {
-                return false;
-            }
-            ResourceLocation id = ResourceLocation.tryParse(entry);
-            return id != null && BuiltInRegistries.ENTITY_TYPE.getOptional(id).filter(SaltsAnimalFarmConfigScreen::isConfigurableMob).isPresent();
-        }
-
-        private boolean isSelected(EntityType<?> type) {
-            String id = idString(type);
-            for (String entry : owner.currentEntries(kind)) {
-                if (entry.equals(id) || entityMatchesTag(type, entry)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        private void toggle(EntityType<?> type) {
-            LinkedHashSet<String> entries = new LinkedHashSet<>(owner.currentEntries(kind));
-            String id = idString(type);
-            if (isSelected(type)) {
-                entries.remove(id);
-                List<String> matchingTags = entries.stream().filter(entry -> entityMatchesTag(type, entry)).toList();
-                matchingTags.forEach(entries::remove);
-                for (String tag : matchingTags) {
-                    entries.addAll(expandEntityTag(tag, type));
-                }
-            } else {
-                entries.add(id);
-            }
-            owner.setEntries(kind, entries);
-            init();
-        }
-
-        private void submitCustomEntry() {
-            String entry = normalizeCustomEntry(customInput == null ? customDraft : customInput.getValue(), false);
-            if (entry == null) {
-                owner.status = "Invalid custom entity id";
-                return;
-            }
-            LinkedHashSet<String> entries = new LinkedHashSet<>(owner.currentEntries(kind));
-            entries.add(entry);
-            owner.setEntries(kind, entries);
-            customDraft = "";
-            addingCustom = false;
-            init();
-        }
-
-        private void deleteCustom(String entry) {
-            LinkedHashSet<String> entries = new LinkedHashSet<>(owner.currentEntries(kind));
-            entries.remove(entry);
-            owner.setEntries(kind, entries);
-            init();
-        }
-
-        private int visibleMobRows(int listTop) {
-            return Math.max(1, (height - listTop - 42) / 48);
-        }
-
-        private boolean scrollMobRows(double delta) {
-            int listTop = addingCustom ? 90 : 62;
-            List<MobRow> rows = mobRows();
-            return setMobScroll(scroll + scrollDirection(delta), rows, listTop);
-        }
-
-        private boolean setMobScroll(int newScroll, List<MobRow> rows, int listTop) {
-            int next = clamp(newScroll, 0, maxMobScroll(rows, listTop));
-            if (next == scroll) {
-                return false;
-            }
-            scroll = next;
-            init();
-            return true;
-        }
-
-        private int maxMobScroll(List<MobRow> rows, int listTop) {
-            return Math.max(0, rows.size() - visibleMobRows(listTop));
-        }
-
-        private int mobViewportHeight(int listTop) {
-            return visibleMobRows(listTop) * 48;
-        }
-
-        private boolean beginScrollbarDrag(double mouseX, double mouseY) {
-            int listTop = addingCustom ? 90 : 62;
-            List<MobRow> rows = mobRows();
-            int rowWidth = rowWidth(680);
-            int rowX = (width - rowWidth) / 2;
-            int viewportHeight = mobViewportHeight(listTop);
-            int contentHeight = rows.size() * 48;
-            int maxScroll = maxMobScroll(rows, listTop);
-            int scrollbarX = scrollbarX(rowX, rowWidth);
-            if (!isInScrollbar(mouseX, mouseY, scrollbarX, listTop, viewportHeight, contentHeight, maxScroll)) {
-                return false;
-            }
-            int thumbHeight = scrollbarThumbHeight(viewportHeight, contentHeight);
-            int thumbY = scrollbarThumbY(listTop, viewportHeight, thumbHeight, scroll, maxScroll);
-            scrollbarDragOffset = mouseY >= thumbY && mouseY <= thumbY + thumbHeight ? (int) mouseY - thumbY : thumbHeight / 2;
-            scrollbarDragging = true;
-            updateScrollbarDrag(mouseY);
-            return true;
+            return super.mouseClicked(mouseX, mouseY, button);
         }
 
         private void updateScrollbarDrag(double mouseY) {
-            int listTop = addingCustom ? 90 : 62;
-            List<MobRow> rows = mobRows();
-            int viewportHeight = mobViewportHeight(listTop);
-            int maxScroll = maxMobScroll(rows, listTop);
-            int thumbHeight = scrollbarThumbHeight(viewportHeight, rows.size() * 48);
-            setMobScroll(scrollForScrollbarMouse(mouseY, listTop, viewportHeight, thumbHeight, scrollbarDragOffset, maxScroll), rows, listTop);
-        }
-
-        private void addMobRowButtons(List<MobRow> rows, int listTop) {
-            int rowWidth = rowWidth(680);
-            int rowX = (width - rowWidth) / 2;
-            int y = listTop;
-            int visible = visibleMobRows(listTop);
-            for (int index = scroll; index < Math.min(rows.size(), scroll + visible); index++) {
-                MobRow row = rows.get(index);
-                if (row.custom) {
-                    addRenderableWidget(Button.builder(Component.literal("Delete"), button -> deleteCustom(row.entry))
-                            .bounds(rowX + rowWidth - 84, y + 14, 76, 20)
-                            .build());
-                } else {
-                    boolean selected = isSelected(row.option.type);
-                    addRenderableWidget(Button.builder(Component.literal(selected ? "Remove" : "Add"), button -> toggle(row.option.type))
-                            .bounds(rowX + rowWidth - 84, y + 14, 76, 20)
-                            .build());
-                }
-                y += 48;
-            }
-        }
-
-        private void renderMobTooltip(GuiGraphics graphics, int mouseX, int mouseY, int listTop) {
-            List<MobRow> rows = mobRows();
-            int rowWidth = rowWidth(680);
-            int rowX = (width - rowWidth) / 2;
-            int y = listTop;
-            int visible = visibleMobRows(listTop);
-            for (int index = scroll; index < Math.min(rows.size(), scroll + visible); index++) {
-                MobRow row = rows.get(index);
-                if (mouseX >= rowX && mouseX < rowX + rowWidth && mouseY >= y && mouseY < y + 46) {
-                    if (row.custom) {
-                        showTooltip(graphics, List.of(
-                                Component.literal(row.entry),
-                                Component.literal("Custom entry")
-                        ), mouseX, mouseY);
-                    } else {
-                        boolean selected = isSelected(row.option.type);
-                        showTooltip(graphics, List.of(
-                                Component.literal(row.option.name),
-                                Component.literal(row.option.id),
-                                Component.literal(selected ? "Selected" : "Not selected")
-                        ), mouseX, mouseY);
-                    }
-                    return;
-                }
-                y += 48;
-            }
-        }
-
-        private void renderMobRows(GuiGraphics graphics, int mouseX, int mouseY, int listTop) {
-            List<MobRow> rows = mobRows();
-            int rowWidth = rowWidth(680);
-            int rowX = (width - rowWidth) / 2;
-            int y = listTop;
-            int visible = visibleMobRows(listTop);
-            for (int index = scroll; index < Math.min(rows.size(), scroll + visible); index++) {
-                MobRow row = rows.get(index);
-                boolean hovered = mouseX >= rowX && mouseX < rowX + rowWidth && mouseY >= y && mouseY < y + 46;
-                graphics.fill(rowX, y + 1, rowX + rowWidth, y + 46, hovered ? ROW_HOVER_BACKGROUND : ROW_BACKGROUND);
-                int boxX = rowX + 8;
-                int boxY = y + 16;
-                boolean selected = row.custom || isSelected(row.option.type);
-                drawOutline(graphics, boxX, boxY, 14, 14, selected ? SELECTED_GREEN : DARK_OUTLINE);
-                if (selected) {
-                    graphics.fill(boxX + 2, boxY + 2, boxX + 12, boxY + 12, 0x6633AA55);
-                }
-                String title = row.custom ? row.entry : row.option.name;
-                String detail = row.custom ? "Custom entry" : row.option.id;
-                int labelWidth = Math.max(80, rowWidth - 124);
-                graphics.drawString(font, Component.literal(trimToWidth(font, title, labelWidth)), rowX + 32, y + 9, NORMAL_TEXT);
-                graphics.drawString(font, Component.literal(trimToWidth(font, detail, labelWidth)), rowX + 32, y + 24, MUTED_TEXT);
-                y += 48;
-            }
-            renderScrollbar(
-                    graphics,
-                    scrollbarX(rowX, rowWidth),
-                    listTop,
-                    mobViewportHeight(listTop),
-                    rows.size() * 48,
-                    maxMobScroll(rows, listTop),
-                    scroll,
-                    mouseX,
-                    mouseY,
-                    scrollbarDragging
-            );
-        }
-    }
-
-    private record MobOption(EntityType<?> type, String name, String id, boolean passive, String searchable) {
-    }
-
-    private static final class MobRow {
-        private final boolean custom;
-        private final String entry;
-        private final MobOption option;
-
-        private MobRow(boolean custom, String entry, MobOption option) {
-            this.custom = custom;
-            this.entry = entry;
-            this.option = option;
-        }
-
-        private static MobRow custom(String entry) {
-            return new MobRow(true, entry, null);
-        }
-
-        private static MobRow option(MobOption option) {
-            return new MobRow(false, null, option);
-        }
-    }
-
-    private final class BlockPickerScreen extends Screen {
-    private final UiMemo memo = new UiMemo();
-        private final SaltsAnimalFarmConfigScreen owner;
-        private int scroll;
-        private boolean scrollbarDragging;
-        private int scrollbarDragOffset;
-        private boolean addingCustom;
-        private String customDraft = "";
-        private String query = "";
-        private EditBox searchBox;
-        private EditBox customInput;
-
-        BlockPickerScreen(SaltsAnimalFarmConfigScreen owner) {
-            super(Component.literal("Soft Blocks"));
-            this.owner = owner;
-        }
-
-        @Override
-        protected void init() {
-            clearWidgets();
-            int searchWidth = Math.min(320, Math.max(120, width - 160));
-            int searchX = Math.max(20, width / 2 - searchWidth / 2);
-            searchBox = new EditBox(font, searchX, 34, searchWidth, 20, Component.literal("Search blocks"));
-            searchBox.setHint(Component.literal("Search blocks and tags"));
-            searchBox.setValue(query);
-            searchBox.setResponder(value -> {
-                query = value;
-                scroll = 0;
-                init();
-            });
-            addRenderableWidget(searchBox);
-            addRenderableWidget(Button.builder(Component.literal(addingCustom ? "Close" : "Add Custom"), button -> {
-                        addingCustom = !addingCustom;
-                        init();
-                    })
-                    .bounds(Math.max(20, width - 116), 34, 96, 20)
-                    .build());
-
-            int listTop = addingCustom ? 90 : 62;
-            if (addingCustom) {
-                customInput = new EditBox(font, searchX, 62, Math.min(260, width - searchX - 140), 20, Component.literal("Custom block or tag"));
-                customInput.setHint(Component.literal("modname:block or #modname:tag"));
-                customInput.setValue(customDraft);
-                customInput.setResponder(value -> customDraft = value);
-                addRenderableWidget(customInput);
-                addRenderableWidget(Button.builder(Component.literal("Add"), button -> submitCustomEntry())
-                        .bounds(customInput.getX() + customInput.getWidth() + 8, 62, 54, 20)
-                        .build());
-            }
-
-            List<BlockGridRow> rows = blockRows();
-            scroll = clamp(scroll, 0, maxBlockScroll(rows, listTop));
-            addBlockButtons(rows, listTop);
-
-            addRenderableWidget(Button.builder(Component.literal("Reset List"), button -> {
-                        owner.resetSoftBlocks();
-                        scroll = 0;
-                        init();
-                    })
-                    .bounds(width / 2 - 104, height - 28, 100, 20)
-                    .build());
-            addRenderableWidget(Button.builder(Component.literal("Done"), button -> minecraft.setScreen(owner))
-                    .bounds(width / 2 + 4, height - 28, 100, 20)
-                    .build());
-        }
-
-        @Override
-        public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-            graphics.fill(0, 0, width, height, 0xC0101010);
-            int listTop = addingCustom ? 90 : 62;
-            renderBlockRows(graphics, mouseX, mouseY, listTop);
-            super.render(graphics, mouseX, mouseY, partialTick);
-            renderBlockTooltip(graphics, mouseX, mouseY, listTop);
-            graphics.drawCenteredString(font, title, width / 2, 10, 0xFFFFFFFF);
-            graphics.drawCenteredString(font, Component.literal(owner.status), width / 2, 22, owner.status.startsWith("Invalid") ? ERROR_TEXT : MUTED_TEXT);
-        }
-
-        @Override
-        public void onClose() {
-            minecraft.setScreen(owner);
-        }
-
-        @Override
-        public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-            if (scrollBlockRows(scrollY)) {
-                return true;
-            }
-            return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
-        }
-
-        @Override
-        public boolean mouseClicked(double mouseX, double mouseY, int button) {
-            if (button == 0 && beginScrollbarDrag(mouseX, mouseY)) {
-                return true;
-            }
-            return super.mouseClicked(mouseX, mouseY, button);
+            scrollTo(scrollForScrollbarMouse(mouseY, TOP, viewport(), scrollbarThumbHeight(viewport(), contentHeight), dragOffset, maxScroll));
         }
 
         @Override
         public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
-            if (button == 0 && scrollbarDragging) {
+            if (button == 0 && draggingBar) {
                 updateScrollbarDrag(mouseY);
                 return true;
             }
@@ -1303,417 +1308,218 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
 
         @Override
         public boolean mouseReleased(double mouseX, double mouseY, int button) {
-            if (button == 0 && scrollbarDragging) {
-                scrollbarDragging = false;
+            if (button == 0 && draggingBar) {
+                draggingBar = false;
                 return true;
             }
             return super.mouseReleased(mouseX, mouseY, button);
         }
 
-        private List<BlockGridRow> blockRows() {
-            return memo.get("blockRows", List.of(Salts_animal_farm.CONFIG, width, height, query), this::uncachedblockRows);
-        }
+        private final class AddEntryScreen extends Screen {
+            private EditBox input;
+            private String draft = "";
+            private String error = "";
 
-        private List<BlockGridRow> uncachedblockRows() {
-            List<BlockGridRow> rows = new ArrayList<>();
-            List<BlockChoice> custom = customBlockChoices().stream().filter(choice -> matchesQuery(choice.searchable, query)).toList();
-            List<BlockChoice> tags = allBlockTagChoices().stream().filter(choice -> matchesQuery(choice.searchable, query)).toList();
-            List<BlockChoice> blocks = allBlockChoices().stream().filter(choice -> matchesQuery(choice.searchable, query)).toList();
-            addBlockSection(rows, "Custom Entries", custom);
-            addBlockSection(rows, "Block Tags", tags);
-            addBlockSection(rows, "Blocks", blocks);
-            return rows;
-        }
-
-        private void addBlockSection(List<BlockGridRow> rows, String title, List<BlockChoice> choices) {
-            if (choices.isEmpty() && title.equals("Custom Entries")) {
-                return;
+            AddEntryScreen() {
+                super(Component.literal(kind == null ? "Add a block or tag" : "Add a mob or tag"));
             }
-            rows.add(BlockGridRow.section(title));
-            int columns = blockColumns();
-            for (int index = 0; index < choices.size(); index += columns) {
-                rows.add(BlockGridRow.choices(choices.subList(index, Math.min(index + columns, choices.size()))));
+
+            @Override
+            protected void init() {
+                int fieldWidth = Math.min(340, width - 32);
+                input = new EditBox(font, (width - fieldWidth) / 2, height / 2 - 16, fieldWidth, 20, title);
+                input.setMaxLength(1024);
+                input.setHint(Component.literal(kind == null ? "minecraft:clay" : "minecraft:cow"));
+                input.setValue(draft);
+                input.setResponder(text -> {
+                    draft = text;
+                    error = "";
+                });
+                addRenderableWidget(input);
+                addRenderableWidget(Button.builder(Component.literal("Add"), button -> submit())
+                        .bounds(width / 2 - 104, height / 2 + 28, 100, 20).build());
+                addRenderableWidget(Button.builder(Component.literal("Cancel"), button -> onClose())
+                        .bounds(width / 2 + 4, height / 2 + 28, 100, 20).build());
+            }
+
+            @Override
+            protected void setInitialFocus() {
+                setInitialFocus(input);
+            }
+
+            private void submit() {
+                String id = normalizeCustomEntry(draft, true);
+                if (id == null) {
+                    error = "Use a lowercase ID or #namespace:tag.";
+                } else if (id.length() > 256) {
+                    error = "IDs can contain up to 256 characters.";
+                } else if (selection().contains(id)) {
+                    error = "This entry is already in the list.";
+                } else {
+                    LinkedHashSet<String> next = new LinkedHashSet<>(entries());
+                    next.add(id);
+                    saveEntries(next);
+                    feedback = "Added " + id;
+                    onClose();
+                    return;
+                }
+                setFocused(input);
+            }
+
+            @Override
+            public boolean keyPressed(int key, int scanCode, int modifiers) {
+                if (input.isFocused() && (key == InputConstants.KEY_RETURN || key == InputConstants.KEY_NUMPADENTER)) {
+                    submit();
+                    return true;
+                }
+                return super.keyPressed(key, scanCode, modifiers);
+            }
+
+            @Override
+            public void onClose() {
+                minecraft.setScreen(PickerScreen.this);
+            }
+
+            @Override
+            public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+
+                super.render(graphics, mouseX, mouseY, partialTick);
+                int y = height / 2;
+                graphics.drawCenteredString(font, title, width / 2, y - 55, NORMAL_TEXT);
+                String hint = kind == null ? "modid:block or #modid:tag" : "modid:mob or #modid:tag";
+                graphics.drawCenteredString(font, hint, width / 2, y - 36, MUTED_TEXT);
+                String message = error.isEmpty() ? "Use lowercase IDs. Unloaded mods are allowed." : error;
+                graphics.drawCenteredString(font, message, width / 2, y + 10, error.isEmpty() ? MUTED_TEXT : ERROR_TEXT);
             }
         }
+    }
 
-        private List<BlockChoice> customBlockChoices() {
-            Set<String> knownEntries = new LinkedHashSet<>();
-            allBlockTagChoices().forEach(choice -> knownEntries.add(choice.entry));
-            allBlockChoices().forEach(choice -> knownEntries.add(choice.entry));
-            return owner.values.softBlocks.stream()
-                    .filter(entry -> !knownEntries.contains(entry))
-                    .map(entry -> blockChoice(null, entry, entry, "Custom entry", true, entry.startsWith("#")))
-                    .toList();
+    private record PickerRow(String heading, List<Choice> choices, int height) {}
+
+    private record Choice(Object source, String entry, String label, String detail, String searchable) {
+        Choice(Object source, String entry, String label, String detail) {
+            this(source, entry, label, detail, searchText(entry, label, detail));
+        }
+
+        String description(String state) {
+            String name = entry.equals(label) ? entry : label + "\n" + entry;
+            return name + "\n" + state;
+        }
+    }
+
+    private final class MobPickerScreen extends PickerScreen {
+        MobPickerScreen(SaltsAnimalFarmConfigScreen owner, MobListKind kind) {
+            super(owner, kind);
+        }
+
+        @Override List<String> entries() { return owner.currentEntries(kind); }
+        @Override void saveEntries(Collection<String> entries) { owner.setEntries(kind, entries); }
+        @Override void resetEntries() { owner.resetList(kind); }
+
+        @Override
+        void buildRows() {
+            List<Choice> catalog = memo.get("mobs", 0, () -> BuiltInRegistries.ENTITY_TYPE.entrySet().stream()
+                    .map(Map.Entry::getValue)
+                    .filter(SaltsAnimalFarmConfigScreen::isConfigurableMob)
+                    .map(type -> new Choice(type, idString(type), type.getDescription().getString(), idString(type)))
+                    .sorted(Comparator.comparing(choice -> choice.label.toLowerCase(Locale.ROOT)))
+                    .toList());
+            List<Choice> custom = new ArrayList<>();
+            for (String entry : entries()) {
+                ResourceLocation id = ResourceLocation.tryParse(entry);
+                if (id != null && BuiltInRegistries.ENTITY_TYPE.getOptional(id)
+                        .filter(SaltsAnimalFarmConfigScreen::isConfigurableMob).isPresent()) continue;
+                Choice choice = new Choice(null, entry, entry, entry.startsWith("#") ? "Mob tag" : "Custom entry");
+                if (matches(choice)) custom.add(choice);
+            }
+            addChoices(null, custom);
+            addChoices(null, catalog.stream()
+                    .filter(choice -> visibleMob(isPassiveMob((EntityType<?>) choice.source)))
+                    .filter(this::matches)
+                    .toList());
+        }
+
+        @Override
+        ItemStack preview(Choice choice) {
+            if (!(choice.source instanceof EntityType<?> type)) return ItemStack.EMPTY;
+            var egg = net.minecraft.world.item.SpawnEggItem.byId(type);
+            return egg == null ? ItemStack.EMPTY : new ItemStack(egg);
+        }
+    }
+
+    private final class BlockPickerScreen extends PickerScreen {
+        BlockPickerScreen(SaltsAnimalFarmConfigScreen owner) {
+            super(owner, null);
+        }
+
+        @Override List<String> entries() { return owner.values.softBlocks; }
+        @Override void saveEntries(Collection<String> entries) { owner.setSoftBlockEntries(entries); }
+        @Override void resetEntries() { owner.resetSoftBlocks(); }
+
+        @Override
+        void buildRows() {
+            List<Choice> tags = memo.get("tags", 0, this::allBlockTagChoices);
+            List<Choice> blocks = memo.get("blocks", 0, this::allBlockChoices);
+            Set<String> known = memo.get("known", 0, () -> {
+                Set<String> result = new LinkedHashSet<>();
+                tags.forEach(choice -> result.add(choice.entry));
+                blocks.forEach(choice -> result.add(choice.entry));
+                return result;
+            });
+            addChoices("Custom Entries", entries().stream()
+                    .filter(entry -> !known.contains(normalizeCustomEntry(entry, true)))
+                    .map(this::customBlockChoice)
+                    .filter(this::matches).toList());
+            addChoices("Block Tags", tags.stream().filter(this::matches).toList());
+            addChoices("Blocks", blocks.stream().filter(this::matches).toList());
+        }
+
+        private Choice customBlockChoice(String entry) {
+            ResourceLocation id = ResourceLocation.tryParse(entry.startsWith("#") ? entry.substring(1) : entry);
+            if (id == null) return new Choice(null, entry, entry, "Custom entry");
+            String label = (entry.startsWith("#") ? "#" : "") + titleFromPath(id.getPath());
+            return new Choice(null, entry, label, id.getNamespace());
         }
 
         @SuppressWarnings("unchecked")
-        private List<BlockChoice> allBlockTagChoices() {
-            return memo.get("allBlockTagChoices", "catalog", this::uncachedallBlockTagChoices);
-        }
-
-        private List<BlockChoice> uncachedallBlockTagChoices() {
+        private List<Choice> allBlockTagChoices() {
             Map<ResourceLocation, TagKey<Block>> tags = new LinkedHashMap<>();
+            // Built-in tags are available even when opening the picker from the title screen.
             for (Field field : BlockTags.class.getFields()) {
-                if (!TagKey.class.isAssignableFrom(field.getType())) {
-                    continue;
-                }
+                if (!TagKey.class.isAssignableFrom(field.getType())) continue;
                 try {
                     TagKey<Block> tag = (TagKey<Block>) field.get(null);
                     tags.put(tag.location(), tag);
                 } catch (IllegalAccessException ignored) {
                 }
             }
+            BuiltInRegistries.BLOCK.getTagNames().forEach(tag -> tags.put(tag.location(), tag));
             return tags.values().stream()
                     .sorted(Comparator.comparing(tag -> tag.location().toString()))
-                    .map(tag -> {
-                        String entry = "#" + displayIdentifier(tag.location());
-                        String shortName = "#" + shortIdentifier(tag.location());
-                        String label = titleFromPath(tag.location().getPath());
-                        return blockChoice(tag, entry, shortName, label, false, true);
-                    })
+                    .map(tag -> new Choice(tag, "#" + displayIdentifier(tag.location()), "#" + shortIdentifier(tag.location()),
+                            titleFromPath(tag.location().getPath())))
                     .toList();
         }
 
-        private List<BlockChoice> allBlockChoices() {
-            return memo.get("allBlockChoices", "catalog", this::uncachedallBlockChoices);
-        }
-
-        private List<BlockChoice> uncachedallBlockChoices() {
-            return BuiltInRegistries.BLOCK.entrySet()
-                    .stream()
+        private List<Choice> allBlockChoices() {
+            return BuiltInRegistries.BLOCK.entrySet().stream()
                     .map(Map.Entry::getValue)
                     .filter(block -> block.asItem() != Items.AIR)
-                    .map(block -> blockChoice(block, idString(block), block.getName().getString(), idString(block), false, false))
+                    .map(block -> new Choice(block, idString(block), blockLabel(block), idString(block)))
                     .sorted(Comparator.comparing(choice -> choice.label.toLowerCase(Locale.ROOT)))
                     .toList();
         }
 
-        private BlockChoice blockChoice(Object source, String entry, String label, String detail, boolean custom, boolean tag) {
-            return new BlockChoice(source, entry, label, detail, searchText(entry, label, detail, custom ? "custom" : ""), custom, tag);
-        }
-
-        private boolean isChoiceSelected(BlockChoice choice) {
-            if (choice.custom || choice.tag) {
-                return owner.values.softBlocks.contains(choice.entry);
-            }
-            return choice.source instanceof Block block && isBlockSelected(block);
-        }
-
-        private boolean isBlockSelected(Block block) {
-            String id = idString(block);
-            for (String entry : owner.values.softBlocks) {
-                if (entry.equals(id) || blockMatchesTag(block, entry)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        private void toggle(BlockChoice choice) {
-            if (choice.custom) {
-                deleteCustom(choice.entry);
-                return;
-            }
-            LinkedHashSet<String> entries = new LinkedHashSet<>(owner.values.softBlocks);
-            if (choice.tag) {
-                if (!entries.remove(choice.entry)) {
-                    entries.add(choice.entry);
-                }
-            } else if (choice.source instanceof Block block && isBlockSelected(block)) {
-                entries.remove(choice.entry);
-                List<String> matchingTags = entries.stream().filter(entry -> blockMatchesTag(block, entry)).toList();
-                matchingTags.forEach(entries::remove);
-                for (String tag : matchingTags) {
-                    entries.addAll(expandBlockTag(tag, block));
-                }
-            } else {
-                entries.add(choice.entry);
-            }
-            owner.setSoftBlockEntries(entries);
-            init();
-        }
-
-        private void submitCustomEntry() {
-            String entry = normalizeCustomEntry(customInput == null ? customDraft : customInput.getValue(), true);
-            if (entry == null) {
-                owner.status = "Invalid custom block or tag id";
-                return;
-            }
-            LinkedHashSet<String> entries = new LinkedHashSet<>(owner.values.softBlocks);
-            entries.add(entry);
-            owner.setSoftBlockEntries(entries);
-            customDraft = "";
-            addingCustom = false;
-            init();
-        }
-
-        private void deleteCustom(String entry) {
-            LinkedHashSet<String> entries = new LinkedHashSet<>(owner.values.softBlocks);
-            entries.remove(entry);
-            owner.setSoftBlockEntries(entries);
-            init();
-        }
-
-        private int blockColumns() {
-            return Math.max(2, rowWidth(780) / 84);
-        }
-
-        private int visibleBlockRows(int listTop) {
-            return Math.max(1, (height - listTop - 42) / 60);
-        }
-
-        private boolean scrollBlockRows(double delta) {
-            int listTop = addingCustom ? 90 : 62;
-            List<BlockGridRow> rows = blockRows();
-            return setBlockScroll(scroll + scrollDirection(delta), rows, listTop);
-        }
-
-        private boolean setBlockScroll(int newScroll, List<BlockGridRow> rows, int listTop) {
-            int next = clamp(newScroll, 0, maxBlockScroll(rows, listTop));
-            if (next == scroll) {
-                return false;
-            }
-            scroll = next;
-            init();
-            return true;
-        }
-
-        private int maxBlockScroll(List<BlockGridRow> rows, int listTop) {
-            int viewportHeight = blockViewportHeight(listTop);
-            int trailingHeight = 0;
-            for (int index = rows.size() - 1; index >= 0; index--) {
-                trailingHeight += blockRowHeight(rows.get(index));
-                if (trailingHeight >= viewportHeight) {
-                    return index;
-                }
-            }
-            return 0;
-        }
-
-        private int blockViewportHeight(int listTop) {
-            return Math.max(0, height - listTop - 42);
-        }
-
-        private int totalBlockRowsHeight(List<BlockGridRow> rows) {
-            int total = 0;
-            for (BlockGridRow row : rows) {
-                total += blockRowHeight(row);
-            }
-            return total;
-        }
-
-        private int blockRowHeight(BlockGridRow row) {
-            return row.section ? 24 : 60;
-        }
-
-        private boolean beginScrollbarDrag(double mouseX, double mouseY) {
-            int listTop = addingCustom ? 90 : 62;
-            List<BlockGridRow> rows = blockRows();
-            int rowWidth = rowWidth(780);
-            int rowX = (width - rowWidth) / 2;
-            int viewportHeight = blockViewportHeight(listTop);
-            int contentHeight = totalBlockRowsHeight(rows);
-            int maxScroll = maxBlockScroll(rows, listTop);
-            int scrollbarX = scrollbarX(rowX, rowWidth);
-            if (!isInScrollbar(mouseX, mouseY, scrollbarX, listTop, viewportHeight, contentHeight, maxScroll)) {
-                return false;
-            }
-            int thumbHeight = scrollbarThumbHeight(viewportHeight, contentHeight);
-            int thumbY = scrollbarThumbY(listTop, viewportHeight, thumbHeight, scroll, maxScroll);
-            scrollbarDragOffset = mouseY >= thumbY && mouseY <= thumbY + thumbHeight ? (int) mouseY - thumbY : thumbHeight / 2;
-            scrollbarDragging = true;
-            updateScrollbarDrag(mouseY);
-            return true;
-        }
-
-        private void updateScrollbarDrag(double mouseY) {
-            int listTop = addingCustom ? 90 : 62;
-            List<BlockGridRow> rows = blockRows();
-            int viewportHeight = blockViewportHeight(listTop);
-            int maxScroll = maxBlockScroll(rows, listTop);
-            int thumbHeight = scrollbarThumbHeight(viewportHeight, totalBlockRowsHeight(rows));
-            setBlockScroll(scrollForScrollbarMouse(mouseY, listTop, viewportHeight, thumbHeight, scrollbarDragOffset, maxScroll), rows, listTop);
-        }
-
-        private void addBlockButtons(List<BlockGridRow> rows, int listTop) {
-            int rowWidth = rowWidth(780);
-            int rowX = (width - rowWidth) / 2;
-            int y = listTop;
-            int listBottom = height - 42;
-            for (int rowIndex = scroll; rowIndex < rows.size() && y < listBottom; rowIndex++) {
-                BlockGridRow row = rows.get(rowIndex);
-                int rowHeight = blockRowHeight(row);
-                if (y + rowHeight > listBottom) {
-                    break;
-                }
-                if (!row.section) {
-                    for (int index = 0; index < row.choices.size(); index++) {
-                        BlockChoice choice = row.choices.get(index);
-                        int x = cardX(rowX, rowWidth, index);
-                        String text = choice.custom ? "Delete" : (isChoiceSelected(choice) ? "On" : "Off");
-                        addRenderableWidget(Button.builder(Component.literal(text), button -> toggle(choice))
-                                .bounds(x + 8, y + 32, 60, 18)
-                                .build());
-                    }
-                }
-                y += rowHeight;
-            }
-        }
-
-        private void renderBlockTooltip(GuiGraphics graphics, int mouseX, int mouseY, int listTop) {
-            List<BlockGridRow> rows = blockRows();
-            int rowWidth = rowWidth(780);
-            int rowX = (width - rowWidth) / 2;
-            int y = listTop;
-            int listBottom = height - 42;
-            for (int rowIndex = scroll; rowIndex < rows.size() && y < listBottom; rowIndex++) {
-                BlockGridRow row = rows.get(rowIndex);
-                int rowHeight = blockRowHeight(row);
-                if (y + rowHeight > listBottom) {
-                    break;
-                }
-                if (!row.section) {
-                    for (int index = 0; index < row.choices.size(); index++) {
-                        BlockChoice choice = row.choices.get(index);
-                        int x = cardX(rowX, rowWidth, index);
-                        if (mouseX >= x && mouseX < x + 76 && mouseY >= y && mouseY < y + 54) {
-                            showTooltip(graphics, List.of(
-                                    Component.literal(choice.entry),
-                                    Component.literal(choice.detail),
-                                    Component.literal(isChoiceSelected(choice) ? "Selected" : "Not selected")
-                            ), mouseX, mouseY);
-                            return;
-                        }
-                    }
-                }
-                y += rowHeight;
-            }
-        }
-
-        private void renderBlockRows(GuiGraphics graphics, int mouseX, int mouseY, int listTop) {
-            List<BlockGridRow> rows = blockRows();
-            int rowWidth = rowWidth(780);
-            int rowX = (width - rowWidth) / 2;
-            int y = listTop;
-            int listBottom = height - 42;
-            for (int rowIndex = scroll; rowIndex < rows.size() && y < listBottom; rowIndex++) {
-                BlockGridRow row = rows.get(rowIndex);
-                int rowHeight = blockRowHeight(row);
-                if (y + rowHeight > listBottom) {
-                    break;
-                }
-                if (row.section) {
-                    graphics.drawString(font, Component.literal(row.title), rowX + 8, y + 8, SECTION_TEXT);
-                    y += rowHeight;
-                    continue;
-                }
-                for (int index = 0; index < row.choices.size(); index++) {
-                    BlockChoice choice = row.choices.get(index);
-                    int x = cardX(rowX, rowWidth, index);
-                    boolean hovered = mouseX >= x && mouseX < x + 76 && mouseY >= y && mouseY < y + 54;
-                    boolean selected = isChoiceSelected(choice);
-                    graphics.fill(x, y, x + 76, y + 54, hovered ? CARD_HOVER_BACKGROUND : CARD_BACKGROUND);
-                    drawOutline(graphics, x, y, 76, 54, selected ? SELECTED_GREEN : DARK_OUTLINE);
-                    ItemStack preview = previewStack(choice);
-                    if (!preview.isEmpty()) {
-                        graphics.renderItem(preview, x + 30, y + 7);
-                    }
-                    int color = selected ? SELECTED_GREEN : NORMAL_TEXT;
-                    graphics.drawCenteredString(font, Component.literal(trimToWidth(font, choice.label, 68)), x + 38, y + 22, color);
-                }
-                y += rowHeight;
-            }
-            renderScrollbar(
-                    graphics,
-                    scrollbarX(rowX, rowWidth),
-                    listTop,
-                    blockViewportHeight(listTop),
-                    totalBlockRowsHeight(rows),
-                    maxBlockScroll(rows, listTop),
-                    scroll,
-                    mouseX,
-                    mouseY,
-                    scrollbarDragging
-            );
-        }
-
-        private ItemStack previewStack(BlockChoice choice) {
-            if (choice.source instanceof Block block) {
-                return safeBlockStack(block);
-            }
-            if (choice.source instanceof TagKey<?> tagKey) {
-                @SuppressWarnings("unchecked")
-                TagKey<Block> tag = (TagKey<Block>) tagKey;
-                return StreamSupport.stream(BuiltInRegistries.BLOCK.getTagOrEmpty(tag).spliterator(), false)
-                        .map(Holder::value)
-                        .filter(block -> block.asItem() != Items.AIR)
-                        .findFirst()
-                        .map(this::safeBlockStack)
-                        .orElse(ItemStack.EMPTY);
-            }
-            if (!choice.entry.startsWith("#")) {
-                ResourceLocation id = ResourceLocation.tryParse(choice.entry);
-                if (id != null) {
-                    return BuiltInRegistries.BLOCK.getOptional(id).filter(block -> block.asItem() != Items.AIR).map(this::safeBlockStack).orElse(ItemStack.EMPTY);
+        @Override
+        ItemStack preview(Choice choice) {
+            if (choice.source instanceof Block block) return new ItemStack(block);
+            if (choice.entry.startsWith("#")) {
+                for (String id : tags.members(choice.entry)) {
+                    var block = BuiltInRegistries.BLOCK.getOptional(ResourceLocation.tryParse(id)).orElse(null);
+                    if (block != null && block.asItem() != Items.AIR) return new ItemStack(block);
                 }
             }
             return ItemStack.EMPTY;
         }
-
-        private ItemStack safeBlockStack(Block block) {
-            try {
-                return new ItemStack(block);
-            } catch (RuntimeException exception) {
-                return ItemStack.EMPTY;
-            }
-        }
-
-        private int cardX(int rowX, int rowWidth, int index) {
-            int columns = blockColumns();
-            int totalWidth = columns * 76 + (columns - 1) * 8;
-            int startX = rowX + Math.max(0, (rowWidth - totalWidth) / 2);
-            return startX + index * 84;
-        }
     }
-
-    private static final class BlockGridRow {
-        private final boolean section;
-        private final String title;
-        private final List<BlockChoice> choices;
-
-        private BlockGridRow(boolean section, String title, List<BlockChoice> choices) {
-            this.section = section;
-            this.title = title;
-            this.choices = choices;
-        }
-
-        private static BlockGridRow section(String title) {
-            return new BlockGridRow(true, title, List.of());
-        }
-
-        private static BlockGridRow choices(List<BlockChoice> choices) {
-            return new BlockGridRow(false, "", List.copyOf(choices));
-        }
-    }
-
-    private static final class BlockChoice {
-        private final Object source;
-        private final String entry;
-        private final String label;
-        private final String detail;
-        private final String searchable;
-        private final boolean custom;
-        private final boolean tag;
-
-        private BlockChoice(Object source, String entry, String label, String detail, String searchable, boolean custom, boolean tag) {
-            this.source = source;
-            this.entry = entry;
-            this.label = label;
-            this.detail = detail;
-            this.searchable = searchable;
-            this.custom = custom;
-            this.tag = tag;
-        }
-    }
-
 }

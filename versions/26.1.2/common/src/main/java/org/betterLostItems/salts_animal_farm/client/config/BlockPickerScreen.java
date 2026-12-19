@@ -1,45 +1,33 @@
 package org.betterLostItems.salts_animal_farm.client.config;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStreamReader;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
-import java.net.URL;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
-import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.StreamSupport;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.ObjectSelectionList;
+import net.minecraft.client.gui.navigation.ScreenDirection;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.component.PatchedDataComponentMap;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
-import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -51,10 +39,10 @@ import static org.betterLostItems.salts_animal_farm.client.config.ConfigScreenSt
 import static org.betterLostItems.salts_animal_farm.client.config.ConfigScreenStyle.NORMAL_TEXT;
 import static org.betterLostItems.salts_animal_farm.client.config.ConfigScreenStyle.SECTION_TEXT;
 import static org.betterLostItems.salts_animal_farm.client.config.ConfigScreenStyle.SELECTED_GREEN;
-import static org.betterLostItems.salts_animal_farm.client.config.ConfigScreenStyle.trimToWidth;
 
 final class BlockPickerScreen extends PickerScreen {
     private static final Constructor<ItemStack> MENU_SAFE_ITEM_STACK_CONSTRUCTOR = menuSafeItemStackConstructor();
+    private final PickerTags<Block> tags = new PickerTags<>(memo, BuiltInRegistries.BLOCK);
     private BlockGridList blockList;
 
     BlockPickerScreen(SaltsAnimalFarmConfigScreen owner) {
@@ -77,37 +65,21 @@ final class BlockPickerScreen extends PickerScreen {
     }
 
     @Override
-    void addSearchControls() {
-        int searchWidth = Math.min(320, Math.max(120, width - 80));
-        int searchX = Math.max(20, width / 2 - searchWidth / 2);
-        EditBox searchBox = new EditBox(font, searchX, 34, searchWidth, 20, Component.literal("Search blocks"));
-        searchBox.setHint(Component.literal("Search blocks and tags"));
-        searchBox.setValue(query);
-        searchBox.setResponder(value -> {
-            query = value;
-            rebuildList();
-        });
-        addRenderableWidget(searchBox);
-    }
-
-    @Override
-    void addSelectionList(int top, int height) {
+    BlockGridList createSelectionList(int top, int height) {
         blockList = new BlockGridList(minecraft, width, height, top, this);
-        addRenderableWidget(blockList);
+        return blockList;
     }
 
     @Override
-    void rebuildList() {
-        if (blockList == null) {
-            return;
-        }
-
+    void populateList() {
         List<BlockChoice> allTagChoices = allBlockTagChoices();
         List<BlockChoice> allBlockChoices = allBlockChoices();
-        LinkedHashSet<String> knownEntries = new LinkedHashSet<>();
-        allTagChoices.forEach(choice -> knownEntries.add(choice.entry()));
-        allBlockChoices.forEach(choice -> knownEntries.add(choice.entry()));
-
+        Set<String> knownEntries = memo.get("knownBlocks", "catalog", () -> {
+            Set<String> known = new LinkedHashSet<>();
+            allTagChoices.forEach(choice -> known.add(choice.entry()));
+            allBlockChoices.forEach(choice -> known.add(choice.entry()));
+            return known;
+        });
         List<BlockChoice> customChoices = customBlockChoices(knownEntries).stream()
                 .filter(choice -> matchesQuery(choice.searchable(), query))
                 .toList();
@@ -121,47 +93,16 @@ final class BlockPickerScreen extends PickerScreen {
     }
 
     private boolean isChoiceSelected(BlockChoice choice) {
-        if (choice.custom() || choice.tag()) {
-            return entries().contains(choice.entry());
-        }
-        return isBlockSelected(choice.block());
-    }
-
-    private boolean isBlockSelected(Block block) {
-        String id = idString(block);
-        for (String entry : entries()) {
-            if (entry.equals(id) || blockMatchesTag(block, entry)) {
-                return true;
-            }
-        }
-        return false;
+        return choice.custom() || (choice.tag() ? selectedEntries().contains(choice.entry())
+                : tags.includes(selectedEntries(), choice.entry()));
     }
 
     private void toggle(BlockChoice choice) {
         if (choice.custom()) {
+            requestDeleteCustom(choice.entry());
             return;
         }
-
-        LinkedHashSet<String> entries = new LinkedHashSet<>(entries());
-        if (choice.tag()) {
-            if (!entries.remove(choice.entry())) {
-                entries.add(choice.entry());
-            }
-        } else if (isBlockSelected(choice.block())) {
-            entries.remove(choice.entry());
-            List<String> matchingTags = entries.stream()
-                    .filter(entry -> blockMatchesTag(choice.block(), entry))
-                    .toList();
-            matchingTags.forEach(entries::remove);
-            for (String tag : matchingTags) {
-                entries.addAll(expandBlockTag(tag, choice.block()));
-            }
-        } else {
-            entries.add(choice.entry());
-        }
-
-        saveEntries(entries);
-        rebuildList();
+        toggleEntry(choice.entry(), choice.tag() ? List.of() : tags.matchingTags(selectedEntries(), choice.entry()), tags::members);
     }
 
     private static Constructor<ItemStack> menuSafeItemStackConstructor() {
@@ -199,35 +140,6 @@ final class BlockPickerScreen extends PickerScreen {
         return builder.toString();
     }
 
-    private static boolean blockMatchesTag(Block block, String entry) {
-        TagKey<Block> tag = blockTag(entry);
-        return tag != null && BuiltInRegistries.BLOCK.wrapAsHolder(block).is(tag);
-    }
-
-    private static TagKey<Block> blockTag(String entry) {
-        if (!entry.startsWith("#")) {
-            return null;
-        }
-
-        Identifier id = Identifier.tryParse(entry.substring(1));
-        return id == null ? null : TagKey.create(Registries.BLOCK, id);
-    }
-
-    private static List<String> expandBlockTag(String entry, Block excludedBlock) {
-        TagKey<Block> tag = blockTag(entry);
-        if (tag == null) {
-            return List.of();
-        }
-
-        return StreamSupport.stream(BuiltInRegistries.BLOCK.getTagOrEmpty(tag).spliterator(), false)
-                .map(Holder::value)
-                .filter(block -> block != excludedBlock)
-                .filter(block -> block.asItem() != Items.AIR)
-                .sorted(Comparator.comparing(block -> new ItemStack(block).getHoverName().getString()))
-                .map(BlockPickerScreen::idString)
-                .toList();
-    }
-
     private List<BlockChoice> allBlockTagChoices() {
         return memo.get("allBlockTagChoices", "catalog", this::uncachedAllBlockTagChoices);
     }
@@ -246,61 +158,31 @@ final class BlockPickerScreen extends PickerScreen {
             }
         }
 
+        if (minecraft.level != null) {
+            BuiltInRegistries.BLOCK.getTags().forEach(set -> tags.put(set.key().location(), set.key()));
+        }
         return tags.values()
                 .stream()
                 .sorted(Comparator.comparing(tag -> tag.location().toString()))
                 .map(tag -> {
                     String entry = "#" + tag.location();
                     String shortName = "#" + shortIdentifier(tag.location());
-                    String label = titleFromPath(tag.location().getPath());
-                    return new BlockChoice(
-                            true,
-                            entry,
-                            shortName,
-                            label,
-                            searchText(entry, shortName, label),
-                            tagPreviewStacks(tag),
-                            null,
-                            false
-                    );
+                    String label = "#" + titleFromPath(tag.location().getPath());
+                    return new BlockChoice(true, entry, label, searchText(entry, shortName, label),
+                            ItemStack.EMPTY, false);
                 })
                 .toList();
     }
 
     private List<BlockChoice> customBlockChoices(Set<String> knownEntries) {
-        return entries().stream()
-                .filter(entry -> explicitCustomEntries.contains(entry) || !knownEntries.contains(entry))
+        return selectedEntries().stream()
+                .filter(entry -> !knownEntries.contains(entry))
                 .map(this::customBlockChoice)
                 .toList();
     }
 
     private BlockChoice customBlockChoice(String entry) {
-        List<ItemStack> previewStacks = List.of();
-        if (entry.startsWith("#")) {
-            TagKey<Block> tag = blockTag(entry);
-            if (tag != null) {
-                previewStacks = tagPreviewStacks(tag);
-            }
-        } else {
-            Identifier id = Identifier.tryParse(entry);
-            if (id != null) {
-                Block block = BuiltInRegistries.BLOCK.getOptional(id).orElse(null);
-                if (block != null && block.asItem() != Items.AIR) {
-                    previewStacks = List.of(safeBlockStack(block));
-                }
-            }
-        }
-
-        return new BlockChoice(
-                entry.startsWith("#"),
-                entry,
-                entry,
-                "Custom entry",
-                searchText(entry, "custom"),
-                previewStacks,
-                null,
-                true
-        );
+        return new BlockChoice(entry.startsWith("#"), entry, entry, searchText(entry, "custom"), ItemStack.EMPTY, true);
     }
 
     private List<BlockChoice> allBlockChoices() {
@@ -320,16 +202,8 @@ final class BlockPickerScreen extends PickerScreen {
     private BlockChoice blockChoice(Block block) {
         String name = block.getName().getString();
         String id = idString(block);
-        return new BlockChoice(
-                false,
-                id,
-                name,
-                id,
-                searchText(name, id),
-                List.of(safeBlockStack(block)),
-                block,
-                false
-        );
+        if (id.contains("_wall_") && !name.toLowerCase(Locale.ROOT).contains("wall")) name += " (wall)";
+        return new BlockChoice(false, id, name, searchText(name, id), safeBlockStack(block), false);
     }
 
     private ItemStack safeBlockStack(Block block) {
@@ -347,7 +221,7 @@ final class BlockPickerScreen extends PickerScreen {
 
         try {
             return MENU_SAFE_ITEM_STACK_CONSTRUCTOR.newInstance(
-                    item.builtInRegistryHolder(),
+                    BuiltInRegistries.ITEM.wrapAsHolder(item),
                     1,
                     new PatchedDataComponentMap(menuSafeItemComponents(item))
             );
@@ -365,150 +239,38 @@ final class BlockPickerScreen extends PickerScreen {
                 .build();
     }
 
-    private List<ItemStack> tagPreviewStacks(TagKey<Block> tag) {
-        return memo.get("tag-preview:" + tag.location(), "catalog", () -> uncachedTagPreviewStacks(tag));
+    // Load bundled tag data only when a card first becomes visible.
+    private ItemStack previewStack(BlockChoice choice) {
+        if (!choice.tag()) return choice.stack();
+        List<ItemStack> previews = memo.get("tag-preview:" + choice.entry(), "catalog", () ->
+                tags.members(choice.entry()).stream()
+                        .map(Identifier::tryParse)
+                        .filter(java.util.Objects::nonNull)
+                        .flatMap(id -> BuiltInRegistries.BLOCK.getOptional(id).stream())
+                        .filter(block -> block.asItem() != Items.AIR)
+                        .limit(16)
+                        .map(this::safeBlockStack)
+                        .filter(stack -> !stack.isEmpty())
+                        .toList());
+        return previews.isEmpty() ? ItemStack.EMPTY : previews.get(Math.floorMod(Minecraft.getInstance().gui.getGuiTicks() / 40, previews.size()));
     }
 
-    private List<ItemStack> uncachedTagPreviewStacks(TagKey<Block> tag) {
-        LinkedHashSet<Block> blocks = new LinkedHashSet<>();
-        StreamSupport.stream(BuiltInRegistries.BLOCK.getTagOrEmpty(tag).spliterator(), false)
-                .map(Holder::value)
-                .forEach(blocks::add);
-
-        if (blocks.isEmpty()) {
-            collectBlocksFromTagResources(tag.location(), blocks, new LinkedHashSet<>());
-        }
-
-        return blocks.stream()
-                .filter(block -> block.asItem() != Items.AIR)
-                .sorted(Comparator.comparing(block -> block.getName().getString().toLowerCase(Locale.ROOT)))
-                .limit(16)
-                .map(this::safeBlockStack)
-                .filter(stack -> !stack.isEmpty())
-                .toList();
+    private List<FormattedCharSequence> labelLines(BlockChoice choice) {
+        return memo.get("lines:" + choice.entry(), choice.label(), () ->
+                font.split(Component.literal(choice.label()), BlockGridList.CARD_WIDTH - 8));
     }
 
-    private boolean collectBlocksFromTagResources(Identifier tagId, LinkedHashSet<Block> blocks, Set<Identifier> visiting) {
-        if (!visiting.add(tagId)) return false;
-        List<JsonObject> resources = memo.get("tag-json:" + tagId, "catalog", () -> loadTagJson(tagId));
-        for (JsonObject tag : resources) collectBlocksFromParsedTag(tag, blocks, visiting);
-        visiting.remove(tagId);
-        return !resources.isEmpty();
-    }
-
-    private List<JsonObject> loadTagJson(Identifier tagId) {
-        List<JsonObject> parsed = new ArrayList<>();
-        Identifier id = Identifier.fromNamespaceAndPath(tagId.getNamespace(), "tags/block/" + tagId.getPath() + ".json");
-        List<Resource> resources = minecraft.getResourceManager().getResourceStack(id);
-        for (Resource resource : resources) {
-            try (BufferedReader reader = resource.openAsReader()) { parsed.add(JsonParser.parseReader(reader).getAsJsonObject()); }
-            catch (IOException | RuntimeException ignored) { }
-        }
-        if (!resources.isEmpty()) return List.copyOf(parsed);
-        Set<String> seen = new LinkedHashSet<>();
-        Set<ClassLoader> loaders = new LinkedHashSet<>();
-        loaders.add(BlockPickerScreen.class.getClassLoader());
-        loaders.add(BlockTags.class.getClassLoader());
-        loaders.add(Thread.currentThread().getContextClassLoader());
-        for (ClassLoader loader : loaders) {
-            if (loader == null) continue;
-            try {
-                Enumeration<URL> urls = loader.getResources("data/" + tagId.getNamespace() + "/tags/block/" + tagId.getPath() + ".json");
-                while (urls.hasMoreElements()) {
-                    URL url = urls.nextElement();
-                    if (!seen.add(url.toExternalForm())) continue;
-                    try (BufferedReader reader = new BufferedReader(new InputStreamReader(url.openStream()))) { parsed.add(JsonParser.parseReader(reader).getAsJsonObject()); }
-                    catch (IOException | RuntimeException ignored) { }
-                }
-            } catch (IOException ignored) { }
-        }
-        return List.copyOf(parsed);
-    }
-
-    private void collectBlocksFromParsedTag(JsonObject tagJson, LinkedHashSet<Block> blocks, Set<Identifier> visiting) {
-        if (tagJson.has("replace") && tagJson.get("replace").getAsBoolean()) {
-            blocks.clear();
-        }
-
-        JsonArray values = tagJson.getAsJsonArray("values");
-        if (values == null) {
-            return;
-        }
-
-        for (JsonElement value : values) {
-            collectBlockTagValue(value, blocks, visiting);
-        }
-    }
-
-    private void collectBlockTagValue(JsonElement value, LinkedHashSet<Block> blocks, Set<Identifier> visiting) {
-        String id = null;
-        boolean required = true;
-        if (value.isJsonPrimitive()) {
-            id = value.getAsString();
-        } else if (value.isJsonObject()) {
-            JsonObject valueObject = value.getAsJsonObject();
-            JsonElement idElement = valueObject.get("id");
-            if (idElement != null) {
-                id = idElement.getAsString();
-            }
-            JsonElement requiredElement = valueObject.get("required");
-            if (requiredElement != null) {
-                required = requiredElement.getAsBoolean();
-            }
-        }
-
-        if (id == null || id.isBlank()) {
-            return;
-        }
-
-        if (id.startsWith("#")) {
-            Identifier nestedTag = Identifier.tryParse(id.substring(1));
-            if (nestedTag != null) {
-                collectBlocksFromTagResources(nestedTag, blocks, visiting);
-            }
-            return;
-        }
-
-        Identifier blockId = Identifier.tryParse(id);
-        if (blockId == null) {
-            return;
-        }
-
-        Block block = BuiltInRegistries.BLOCK.getOptional(blockId).orElse(null);
-        if (block != null) {
-            blocks.add(block);
-        } else if (required) {
-            // Vanilla and datapack tags can reference optional content. Required misses are ignored here
-            // so a broken external tag cannot blank the config picker.
-        }
-    }
-
-    private record BlockChoice(
-            boolean tag,
-            String entry,
-            String label,
-            String detail,
-            String searchable,
-            List<ItemStack> previewStacks,
-            Block block,
-            boolean custom
-    ) {
-        private ItemStack previewStack(int guiTicks) {
-            if (previewStacks.isEmpty()) {
-                return ItemStack.EMPTY;
-            }
-
-            return previewStacks.get(Math.floorMod(guiTicks / 40, previewStacks.size()));
-        }
+    private record BlockChoice(boolean tag, String entry, String label, String searchable, ItemStack stack, boolean custom) {
     }
 
     private static final class BlockGridList extends ObjectSelectionList<BlockGridEntry> {
-        private static final int CARD_WIDTH = 76;
+        private static final int CARD_WIDTH = 88;
         private static final int BLOCK_CARD_HEIGHT = 54;
         private static final int TAG_CARD_HEIGHT = 54;
         private static final int GAP = 6;
 
         private final BlockPickerScreen screen;
+        private int focusColumn;
 
         private BlockGridList(Minecraft minecraft, int width, int height, int y, BlockPickerScreen screen) {
             super(minecraft, width, height, y, BLOCK_CARD_HEIGHT + GAP);
@@ -518,7 +280,7 @@ final class BlockPickerScreen extends PickerScreen {
 
         @Override
         public int getRowWidth() {
-            return Math.min(780, Math.max(240, getWidth() - 64));
+            return Math.min(780, Math.max(240, getWidth() - 36));
         }
 
         @Override
@@ -526,16 +288,27 @@ final class BlockPickerScreen extends PickerScreen {
             return false;
         }
 
+        @Override
+        protected BlockGridEntry nextEntry(ScreenDirection direction) {
+            return nextEntry(direction, entry -> entry instanceof BlockChoiceRowEntry);
+        }
+
         private void replaceChoices(List<BlockChoice> customChoices, List<BlockChoice> tags, List<BlockChoice> blocks) {
+            setFocused(null);
+            setSelected(null);
             clearEntries();
             if (!customChoices.isEmpty()) {
                 addEntry(new BlockGridSectionEntry(screen.getFont(), "Custom Entries"), 24);
                 addRows(customChoices, BLOCK_CARD_HEIGHT);
             }
-            addEntry(new BlockGridSectionEntry(screen.getFont(), "Block Tags"), 24);
-            addRows(tags, TAG_CARD_HEIGHT);
-            addEntry(new BlockGridSectionEntry(screen.getFont(), "Blocks"), 24);
-            addRows(blocks, BLOCK_CARD_HEIGHT);
+            if (!tags.isEmpty()) {
+                addEntry(new BlockGridSectionEntry(screen.getFont(), "Block Tags"), 24);
+                addRows(tags, TAG_CARD_HEIGHT);
+            }
+            if (!blocks.isEmpty()) {
+                addEntry(new BlockGridSectionEntry(screen.getFont(), "Blocks"), 24);
+                addRows(blocks, BLOCK_CARD_HEIGHT);
+            }
         }
 
         private void addRows(List<BlockChoice> choices, int cardHeight) {
@@ -549,7 +322,7 @@ final class BlockPickerScreen extends PickerScreen {
         }
 
         private int columns() {
-            return Math.max(2, (getRowWidth() + GAP) / (CARD_WIDTH + GAP));
+            return Math.max(1, (getRowWidth() - 8 + GAP) / (CARD_WIDTH + GAP));
         }
     }
 
@@ -595,13 +368,19 @@ final class BlockPickerScreen extends PickerScreen {
                 BlockChoice choice = choices.get(i);
                 int x = cardX(i);
                 int y = getContentY();
-                boolean cardHovered = mouseX >= x && mouseX < x + BlockGridList.CARD_WIDTH && mouseY >= y && mouseY < y + cardHeight;
+                boolean cardHovered = hovered && mouseX >= x && mouseX < x + BlockGridList.CARD_WIDTH && mouseY >= y && mouseY < y + cardHeight;
                 boolean selected = screen.isChoiceSelected(choice);
                 Font font = screen.getFont();
 
                 graphics.fill(x, y, x + BlockGridList.CARD_WIDTH, y + cardHeight, cardHovered ? CARD_HOVER_BACKGROUND : CARD_BACKGROUND);
                 graphics.outline(x, y, BlockGridList.CARD_WIDTH, cardHeight, selected ? SELECTED_GREEN : DARK_OUTLINE);
 
+                if (isFocused() && i == focusedIndex()) {
+                    graphics.outline(x + 2, y + 2, BlockGridList.CARD_WIDTH - 4, cardHeight - 4, NORMAL_TEXT);
+                }
+                if (selected) {
+                    graphics.text(font, Component.literal("\u2713"), x + 6, y + 5, SELECTED_GREEN);
+                }
                 if (choice.custom()) {
                     int deleteX = x + BlockGridList.CARD_WIDTH - 14;
                     int deleteY = y + 3;
@@ -609,48 +388,54 @@ final class BlockPickerScreen extends PickerScreen {
                     graphics.centeredText(font, Component.literal("x"), deleteX + 5, deleteY - 1, 0xFFFF7777);
                 }
 
-                ItemStack previewStack = choice.previewStack(Minecraft.getInstance().gui.getGuiTicks());
-                if (!previewStack.isEmpty()) {
-                    graphics.item(previewStack, x + BlockGridList.CARD_WIDTH / 2 - 8, y + 7);
-                }
-
-                if (choice.tag()) {
-                    graphics.centeredText(font, Component.literal(trimToWidth(font, choice.label(), BlockGridList.CARD_WIDTH - 8)), x + BlockGridList.CARD_WIDTH / 2, y + 31, selected ? SELECTED_GREEN : NORMAL_TEXT);
+                ItemStack stack = screen.previewStack(choice);
+                int center = x + BlockGridList.CARD_WIDTH / 2;
+                if (!stack.isEmpty()) {
+                    graphics.item(stack, center - 8, y + 7);
                 } else {
-                    graphics.centeredText(font, Component.literal(trimToWidth(font, choice.label(), BlockGridList.CARD_WIDTH - 8)), x + BlockGridList.CARD_WIDTH / 2, y + 31, NORMAL_TEXT);
+                    graphics.centeredText(font, Component.literal(choice.tag() ? "#" : "?"), center, y + 11, SECTION_TEXT);
                 }
 
-                if (cardHovered) {
-                    graphics.setComponentTooltipForNextFrame(
-                            screen.getFont(),
-                            List.of(Component.literal(choice.entry()), Component.literal(selected ? "Selected" : "Not selected")),
-                            mouseX,
-                            mouseY
-                    );
+                List<FormattedCharSequence> lines = screen.labelLines(choice);
+                int labelY = lines.size() > 1 ? y + 28 : y + 33;
+                for (int line = 0; line < Math.min(2, lines.size()); line++) {
+                    graphics.centeredText(font, lines.get(line), center, labelY + line * 11, selected ? SELECTED_GREEN : NORMAL_TEXT);
+                }
+
+                if (cardHovered && screen.tooltipReady(choice)) {
+                    String detail = choice.custom() ? "Remove this entry" : selected ? "Selected" : "Not selected";
+                    if (selected && !screen.selectedEntries().contains(choice.entry())) {
+                        detail = "Selected via " + screen.tags.matchingTags(screen.selectedEntries(), choice.entry()).getFirst();
+                    }
+                    String name = choice.custom() ? "" : choice.label() + "\n";
+                    screen.tooltip(graphics, name + choice.entry() + "\n" + detail, mouseX, mouseY);
                 }
             }
         }
 
         @Override
         public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-            if (event.button() != 0 || !isMouseOver(event.x(), event.y())) {
-                return false;
-            }
-
+            if (event.button() != 0 || !isMouseOver(event.x(), event.y())) return false;
             int index = cardIndex(event.x(), event.y());
-            if (index >= 0 && index < choices.size()) {
-                BlockChoice choice = choices.get(index);
-                if (choice.custom()) {
-                    int x = cardX(index);
-                    int y = getContentY();
-                    int deleteX = x + BlockGridList.CARD_WIDTH - 14;
-                    int deleteY = y + 3;
-                    if (event.x() >= deleteX && event.x() < deleteX + 10 && event.y() >= deleteY && event.y() < deleteY + 10) {
-                        screen.requestDeleteCustom(choice.entry());
-                    }
-                } else {
-                    screen.toggle(choice);
-                }
+            if (index < 0) return false;
+            screen.blockList.focusColumn = index;
+            screen.toggle(choices.get(index));
+            return true;
+        }
+
+        private int focusedIndex() {
+            return Math.min(screen.blockList.focusColumn, choices.size() - 1);
+        }
+
+        @Override
+        public boolean keyPressed(KeyEvent event) {
+            int index = focusedIndex();
+            if (event.isSelection()) {
+                screen.toggle(choices.get(index));
+                return true;
+            }
+            if (event.isLeft() || event.isRight()) {
+                screen.blockList.focusColumn = Math.floorMod(index + (event.isRight() ? 1 : -1), choices.size());
                 return true;
             }
             return false;
@@ -658,7 +443,9 @@ final class BlockPickerScreen extends PickerScreen {
 
         @Override
         public Component getNarration() {
-            return Component.literal("Soft block choices");
+            BlockChoice choice = choices.get(focusedIndex());
+            return Component.literal(choice.label() + (screen.isChoiceSelected(choice) ? ". Selected" : ". Not selected")
+                    + ". Use left and right arrows to change columns.");
         }
 
         private int cardIndex(double mouseX, double mouseY) {

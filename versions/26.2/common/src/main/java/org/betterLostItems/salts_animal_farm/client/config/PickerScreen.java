@@ -1,23 +1,21 @@
 package org.betterLostItems.salts_animal_farm.client.config;
 
-import org.lwjgl.glfw.GLFW;
+import com.mojang.blaze3d.platform.InputConstants;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.function.Function;
 
-import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.AbstractSelectionList;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.client.gui.components.Renderable;
-import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
-import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 
@@ -26,25 +24,24 @@ import static org.betterLostItems.salts_animal_farm.client.config.ConfigScreenSt
 import static org.betterLostItems.salts_animal_farm.client.config.ConfigScreenStyle.NORMAL_TEXT;
 import static org.betterLostItems.salts_animal_farm.client.config.ConfigScreenStyle.trimToWidth;
 
-/** Shared input, custom entries and dialogs for the two searchable list pickers. */
+/** Shared search, list editing and confirmation screens for mobs and blocks. */
 abstract class PickerScreen extends Screen {
     final UiMemo memo = new UiMemo();
     final SaltsAnimalFarmConfigScreen owner;
-    final LinkedHashSet<String> explicitCustomEntries = new LinkedHashSet<>();
+    private final boolean blocks;
+    private AbstractSelectionList<?> list;
+    private EditBox searchBox;
     String query = "";
+    private String feedback = "";
+    private Object hoverTarget;
+    private double hoverScroll;
+    private long hoverStart;
+    private boolean hovering;
 
-    private final boolean allowTags;
-    private EditBox customInput;
-    private Button customPrimaryButton;
-    private Button customCancelButton;
-    private boolean addingCustom;
-    private String pendingCustomDelete;
-    private String customDraft = "";
-
-    PickerScreen(SaltsAnimalFarmConfigScreen owner, String title, boolean allowTags) {
+    PickerScreen(SaltsAnimalFarmConfigScreen owner, String title, boolean blocks) {
         super(Component.literal(title));
         this.owner = owner;
-        this.allowTags = allowTags;
+        this.blocks = blocks;
     }
 
     abstract List<String> entries();
@@ -53,43 +50,108 @@ abstract class PickerScreen extends Screen {
 
     abstract void resetEntries();
 
-    abstract void addSearchControls();
+    final Set<String> selectedEntries() {
+        List<String> configured = entries();
+        return memo.get("selection", configured, () -> {
+            Set<String> selected = new LinkedHashSet<>();
+            for (String entry : configured) {
+                String normalized = normalizeCustomEntry(entry);
+                selected.add(normalized == null ? entry : normalized);
+            }
+            return selected;
+        });
+    }
 
-    abstract void addSelectionList(int top, int height);
+    abstract AbstractSelectionList<?> createSelectionList(int top, int height);
 
-    abstract void rebuildList();
+    abstract void populateList();
+
+    int addFilter(int x, int y) {
+        return x;
+    }
+
+    String emptyMessage() {
+        return "No matches. Try another name or ID.";
+    }
 
     @Override
     protected final void init() {
+        String search = searchBox == null ? "" : searchBox.getValue();
+        double scroll = list == null ? 0 : list.scrollAmount();
+        hoverTarget = null;
         clearWidgets();
-        addSearchControls();
+        int barWidth = Math.min(540, width - 24);
+        int left = (width - barWidth) / 2;
+        int searchX = addFilter(left, 32);
+        int addX = left + barWidth - 82;
+        Component hint = Component.literal(blocks ? "Search blocks and tags" : "Search mobs");
+        searchBox = new EditBox(font, searchX, 32, addX - 8 - searchX, 20, hint);
+        searchBox.setMaxLength(257);
+        searchBox.setHint(hint);
+        searchBox.setValue(search);
+        searchBox.setResponder(value -> {
+            query = value.trim().toLowerCase(Locale.ROOT);
+            filterChanged();
+        });
+        addRenderableWidget(searchBox);
         addRenderableWidget(Button.builder(Component.literal("Add Custom"), button -> openAddCustomDialog())
-                .bounds(Math.max(20, width - 116), 34, 96, 20)
-                .build());
+                .bounds(addX, 32, 82, 20).build());
 
-        int listTop = 62;
-        int listHeight = Math.max(60, height - listTop - 38);
-        addSelectionList(listTop, listHeight);
-        rebuildList();
+        list = createSelectionList(60, Math.max(40, height - 98));
+        addRenderableWidget(list);
+        populateList();
+        list.setScrollAmount(scroll);
 
-        addRenderableWidget(Button.builder(Component.literal("Reset List"), button -> {
+        addRenderableWidget(Button.builder(Component.literal("Reset List"), button ->
+                confirm("Reset " + title.getString() + "?", "Restore the default entries for this list only.", "Reset", () -> {
                     resetEntries();
-                    rebuildList();
-                })
-                .bounds(width / 2 - 104, height - 28, 100, 20)
-                .build());
-        addRenderableWidget(Button.builder(Component.literal("Done"), button -> minecraft.gui.setScreen(owner))
-                .bounds(width / 2 + 4, height - 28, 100, 20)
-                .build());
+                    feedback = "Defaults restored";
+                })).bounds(width / 2 - 104, height - 28, 100, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("Done"), button -> onClose())
+                .bounds(width / 2 + 4, height - 28, 100, 20).build());
+    }
 
-        addDialogWidgets();
+    final void filterChanged() {
+        feedback = "";
+        hoverTarget = null;
+        populateList();
+        list.setScrollAmount(0);
+    }
+
+    @Override
+    public boolean keyPressed(KeyEvent event) {
+        if (event.key() == InputConstants.KEY_F && event.hasControlDown()) {
+            setFocused(searchBox);
+            searchBox.setCursorPosition(searchBox.getValue().length());
+            searchBox.setHighlightPos(0);
+            return true;
+        }
+        if (event.isEscape() && searchBox.isFocused() && !searchBox.getValue().isEmpty()) {
+            searchBox.setValue("");
+            return true;
+        }
+        if (event.key() == InputConstants.KEY_PAGEUP || event.key() == InputConstants.KEY_PAGEDOWN) {
+            int page = list.getHeight() - 20;
+            list.setScrollAmount(list.scrollAmount() + (event.key() == InputConstants.KEY_PAGEUP ? -page : page));
+            hoverTarget = null;
+            return true;
+        }
+        return super.keyPressed(event);
     }
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+        hovering = false;
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
-        graphics.centeredText(font, title, width / 2, 10, 0xFFFFFFFF);
-        graphics.centeredText(font, Component.literal(owner.status), width / 2, 22, owner.status.startsWith("Invalid") ? ERROR_TEXT : MUTED_TEXT);
+        if (!hovering) hoverTarget = null;
+        graphics.centeredText(font, title, width / 2, 6, 0xFFFFFFFF);
+        int count = selectedEntries().size();
+        String detail = feedback.isEmpty() ? "Changes save locally" : feedback;
+        String status = count + (count == 1 ? " entry" : " entries") + "  |  " + detail;
+        graphics.centeredText(font, Component.literal(trimToWidth(font, status, width - 18)), width / 2, 18, MUTED_TEXT);
+        if (list.children().isEmpty()) {
+            graphics.centeredText(font, Component.literal(emptyMessage()), width / 2, list.getY() + list.getHeight() / 2 - 4, NORMAL_TEXT);
+        }
     }
 
     @Override
@@ -97,180 +159,65 @@ abstract class PickerScreen extends Screen {
         minecraft.gui.setScreen(owner);
     }
 
-    @Override
-    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (isDialogOpen()) {
-            for (GuiEventListener widget : dialogWidgets()) {
-                if (widget.mouseClicked(event, doubleClick)) {
-                    setFocused(widget);
-                    return true;
-                }
-            }
-            return true;
-        }
-        return super.mouseClicked(event, doubleClick);
-    }
-
-    @Override
-    public boolean keyPressed(KeyEvent event) {
-        if (isDialogOpen()) {
-            if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
-                closeDialog();
-                return true;
-            }
-            if (event.key() == GLFW.GLFW_KEY_ENTER || event.key() == GLFW.GLFW_KEY_KP_ENTER) {
-                activateDialogPrimary();
-                return true;
-            }
-            return customInput != null && customInput.keyPressed(event);
-        }
-        return super.keyPressed(event);
-    }
-
-    @Override
-    public boolean charTyped(CharacterEvent event) {
-        if (isDialogOpen()) {
-            return customInput != null && customInput.charTyped(event);
-        }
-        return super.charTyped(event);
-    }
-
     private void openAddCustomDialog() {
-        addingCustom = true;
-        pendingCustomDelete = null;
-        customDraft = "";
-        init();
+        minecraft.gui.setScreen(new AddCustomScreen());
+    }
+
+    private void confirm(String heading, String detail, String action, Runnable change) {
+        minecraft.gui.setScreen(new ConfirmScreen(accepted -> {
+            if (accepted) change.run();
+            minecraft.gui.setScreen(this);
+        }, Component.literal(heading), Component.literal(detail), Component.literal(action), Component.literal("Cancel")));
     }
 
     final void requestDeleteCustom(String entry) {
-        pendingCustomDelete = entry;
-        addingCustom = false;
-        customDraft = "";
-        init();
+        confirm("Remove this entry?", entry, "Remove", () -> {
+            LinkedHashSet<String> next = new LinkedHashSet<>(selectedEntries());
+            next.remove(entry);
+            saveEntries(next);
+            feedback = "Entry removed";
+        });
     }
 
-    private void closeDialog() {
-        addingCustom = false;
-        pendingCustomDelete = null;
-        customDraft = customInput == null ? "" : customInput.getValue();
-        init();
-    }
-
-    private boolean isDialogOpen() {
-        return addingCustom || pendingCustomDelete != null;
-    }
-
-    private List<GuiEventListener> dialogWidgets() {
-        List<GuiEventListener> widgets = new ArrayList<>();
-        if (customInput != null) {
-            widgets.add(customInput);
-        }
-        if (customPrimaryButton != null) {
-            widgets.add(customPrimaryButton);
-        }
-        if (customCancelButton != null) {
-            widgets.add(customCancelButton);
-        }
-        return widgets;
-    }
-
-    private void addDialogWidgets() {
-        customInput = null;
-        customPrimaryButton = null;
-        customCancelButton = null;
-        if (!isDialogOpen()) {
-            return;
-        }
-
-        int dialogWidth = allowTags ? Math.min(340, Math.max(250, width - 48)) : Math.min(320, Math.max(240, width - 48));
-        int dialogHeight = addingCustom ? 116 : 104;
-        int dialogX = width / 2 - dialogWidth / 2;
-        int dialogY = height / 2 - dialogHeight / 2;
-
-        if (addingCustom) {
-            addRenderableOnly(new DialogBackdrop(font, "Add Custom", allowTags ? "Use modname:block or #modname:tag" : "Enter an entity id, like modname:entity", width, height, dialogX, dialogY, dialogWidth, dialogHeight));
-            customInput = new EditBox(font, dialogX + 16, dialogY + 44, dialogWidth - 32, 20, Component.literal(allowTags ? "Custom block or tag" : "Custom entity"));
-            customInput.setHint(Component.literal(allowTags ? "modname:block or #modname:tag" : "modname:entity"));
-            customInput.setValue(customDraft);
-            customInput.setResponder(value -> customDraft = value);
-            addRenderableWidget(customInput);
-            customPrimaryButton = Button.builder(Component.literal("Add"), button -> submitCustomEntry())
-                    .bounds(dialogX + dialogWidth / 2 - 104, dialogY + 80, 100, 20)
-                    .build();
-            customCancelButton = Button.builder(Component.literal("Cancel"), button -> closeDialog())
-                    .bounds(dialogX + dialogWidth / 2 + 4, dialogY + 80, 100, 20)
-                    .build();
-            addRenderableWidget(customPrimaryButton);
-            addRenderableWidget(customCancelButton);
-            setInitialFocus(customInput);
+    // Changing a dynamic tag into a fixed list affects future data packs. Make that
+    // explicit, and preserve every other member (including IDs without previews).
+    final void toggleEntry(String id, List<String> matchingTags, Function<String, Set<String>> members) {
+        LinkedHashSet<String> next = new LinkedHashSet<>(selectedEntries());
+        if (!matchingTags.isEmpty()) {
+            String source = minecraft.level == null ? "the bundled" : "this world's";
+            confirm("Remove one tag member?",
+                    "Matching tags will be replaced with " + source + " remaining members. Future tag changes will no longer apply.",
+                    "Remove", () -> {
+                        next.removeAll(matchingTags);
+                        for (String tag : matchingTags) next.addAll(members.apply(tag));
+                        next.remove(id);
+                        saveEntries(next);
+                        feedback = "Tag selection updated";
+                    });
         } else {
-            addRenderableOnly(new DialogBackdrop(font, "Delete Custom Entry?", pendingCustomDelete, width, height, dialogX, dialogY, dialogWidth, dialogHeight));
-            customPrimaryButton = Button.builder(Component.literal("Delete"), button -> confirmDeleteCustom())
-                    .bounds(dialogX + dialogWidth / 2 - 104, dialogY + 68, 100, 20)
-                    .build();
-            customCancelButton = Button.builder(Component.literal("Cancel"), button -> closeDialog())
-                    .bounds(dialogX + dialogWidth / 2 + 4, dialogY + 68, 100, 20)
-                    .build();
-            addRenderableWidget(customPrimaryButton);
-            addRenderableWidget(customCancelButton);
+            boolean removed = next.remove(id);
+            if (!removed) next.add(id);
+            saveEntries(next);
+            // Selection marks read the current configuration. Keep the existing rows
+            // and keyboard focus when only a check mark has changed.
+            feedback = removed ? "Entry removed" : "Entry added";
         }
     }
 
-    private void activateDialogPrimary() {
-        if (addingCustom) {
-            submitCustomEntry();
-        } else if (pendingCustomDelete != null) {
-            confirmDeleteCustom();
+    // Restart the delay even if a small scroll leaves the same choice under the pointer.
+    final boolean tooltipReady(Object target) {
+        hovering = true;
+        long now = System.nanoTime();
+        if (hoverTarget != target || hoverScroll != list.scrollAmount()) {
+            hoverTarget = target;
+            hoverScroll = list.scrollAmount();
+            hoverStart = now;
         }
+        return now - hoverStart >= 550_000_000L;
     }
 
-    private void submitCustomEntry() {
-        String entry = normalizeCustomEntry(customInput == null ? customDraft : customInput.getValue(), allowTags);
-        if (entry == null) {
-            owner.status = allowTags ? "Invalid custom block or tag id" : "Invalid custom entity id";
-            return;
-        }
-
-        LinkedHashSet<String> entries = new LinkedHashSet<>(entries());
-        entries.add(entry);
-        explicitCustomEntries.add(entry);
-        saveEntries(entries);
-        addingCustom = false;
-        customDraft = "";
-        init();
-    }
-
-    private void confirmDeleteCustom() {
-        if (pendingCustomDelete == null) {
-            return;
-        }
-
-        LinkedHashSet<String> entries = new LinkedHashSet<>(entries());
-        entries.remove(pendingCustomDelete);
-        explicitCustomEntries.remove(pendingCustomDelete);
-        saveEntries(entries);
-        pendingCustomDelete = null;
-        init();
-    }
-
-    private static String normalizeCustomEntry(String text, boolean allowTag) {
-        String trimmed = text == null ? "" : text.trim();
-        if (trimmed.isEmpty()) {
-            return null;
-        }
-
-        boolean tag = trimmed.startsWith("#");
-        if (tag && !allowTag) {
-            return null;
-        }
-
-        String idText = tag ? trimmed.substring(1) : trimmed;
-        Identifier id = Identifier.tryParse(idText);
-        if (id == null) {
-            return null;
-        }
-
-        return tag ? "#" + id : id.toString();
+    final void tooltip(GuiGraphicsExtractor graphics, String text, int x, int y) {
+        graphics.setTooltipForNextFrame(font.split(Component.literal(text), Math.min(260, width - 36)), x, y);
     }
 
     static String searchText(String... values) {
@@ -278,41 +225,95 @@ abstract class PickerScreen extends Screen {
     }
 
     static boolean matchesQuery(String searchable, String query) {
-        return query == null || query.isBlank() || searchable.contains(query.trim().toLowerCase(Locale.ROOT));
+        return query.isEmpty() || searchable.contains(query);
     }
 
-    private static final class DialogBackdrop implements Renderable {
-        private final Font font;
-        private final String title;
-        private final String message;
-        private final int screenWidth;
-        private final int screenHeight;
-        private final int x;
-        private final int y;
-        private final int width;
-        private final int height;
+    private static String normalizeCustomEntry(String text) {
+        String value = text.trim();
+        boolean tag = value.startsWith("#");
+        String key = tag ? value.substring(1) : value;
+        Identifier id = Identifier.tryParse(key);
+        if (id == null || id.getPath().isEmpty() || key.startsWith(":")) return null;
+        return tag ? "#" + id : id.toString();
+    }
 
-        private DialogBackdrop(Font font, String title, String message, int screenWidth, int screenHeight, int x, int y, int width, int height) {
-            this.font = font;
-            this.title = title;
-            this.message = message;
-            this.screenWidth = screenWidth;
-            this.screenHeight = screenHeight;
-            this.x = x;
-            this.y = y;
-            this.width = width;
-            this.height = height;
+    // A separate screen gives the input and buttons vanilla tab order and keeps
+    // scroll, mouse and tooltip events away from the list behind it.
+    private final class AddCustomScreen extends Screen {
+        private EditBox input;
+        private String draft = "";
+        private String error = "";
+
+        AddCustomScreen() {
+            super(Component.literal(blocks ? "Add a Block or Tag" : "Add a Mob or Tag"));
+        }
+
+        @Override
+        protected void init() {
+            int fieldWidth = Math.min(320, width - 40);
+            int top = height / 2 - 56;
+            input = new EditBox(font, (width - fieldWidth) / 2, top + 38, fieldWidth, 20, Component.literal("Resource ID or tag"));
+            input.setMaxLength(1024);
+            input.setHint(Component.literal(blocks ? "minecraft:hay_block" : "minecraft:cow"));
+            input.setValue(draft);
+            input.setResponder(value -> {
+                draft = value;
+                error = "";
+            });
+            addRenderableWidget(input);
+            addRenderableWidget(Button.builder(Component.literal("Add"), button -> submit())
+                    .bounds(width / 2 - 104, top + 86, 100, 20).build());
+            addRenderableWidget(Button.builder(Component.literal("Cancel"), button -> onClose())
+                    .bounds(width / 2 + 4, top + 86, 100, 20).build());
+        }
+
+        @Override
+        protected void setInitialFocus() {
+            setInitialFocus(input);
         }
 
         @Override
         public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-            graphics.fill(0, 0, screenWidth, screenHeight, 0x99000000);
-            graphics.fill(x, y, x + width, y + height, 0xEE101010);
-            graphics.outline(x, y, width, height, 0xFF777777);
-            graphics.centeredText(font, Component.literal(title), x + width / 2, y + 12, NORMAL_TEXT);
-            if (!message.isEmpty()) {
-                graphics.centeredText(font, Component.literal(trimToWidth(font, message, width - 24)), x + width / 2, y + 28, MUTED_TEXT);
+            super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+            int top = height / 2 - 56;
+            graphics.centeredText(font, title, width / 2, top, 0xFFFFFFFF);
+            String example = blocks ? "minecraft:clay or #minecraft:wool" : "minecraft:cow or #minecraft:undead";
+            graphics.centeredText(font, Component.literal(example), width / 2, top + 18, NORMAL_TEXT);
+            String message = error.isEmpty() ? "Use lowercase IDs, even for missing mods." : error;
+            graphics.centeredText(font, Component.literal(message), width / 2, top + 66, error.isEmpty() ? MUTED_TEXT : ERROR_TEXT);
+        }
+
+        @Override
+        public boolean keyPressed(KeyEvent event) {
+            if (input.isFocused() && event.isConfirmation()) {
+                submit();
+                return true;
             }
+            return super.keyPressed(event);
+        }
+
+        private void submit() {
+            String entry = normalizeCustomEntry(input.getValue());
+            if (entry == null) {
+                error = "Enter a valid lowercase ID or tag.";
+            } else if (entry.length() > 256) {
+                error = "IDs can contain up to 256 characters.";
+            } else if (selectedEntries().contains(entry)) {
+                error = "This entry is already in the list.";
+            } else {
+                LinkedHashSet<String> next = new LinkedHashSet<>(selectedEntries());
+                next.add(entry);
+                saveEntries(next);
+                feedback = "Added " + entry;
+                onClose();
+                return;
+            }
+            setFocused(input);
+        }
+
+        @Override
+        public void onClose() {
+            minecraft.gui.setScreen(PickerScreen.this);
         }
     }
 }

@@ -1,5 +1,7 @@
 package org.betterLostItems.salts_animal_farm.client.config;
 
+import com.mojang.blaze3d.platform.InputConstants;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -17,7 +19,12 @@ import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.narration.NarratableEntry;
+import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.Difficulty;
 import org.betterLostItems.salts_animal_farm.Salts_animal_farm;
@@ -36,28 +43,71 @@ import static org.betterLostItems.salts_animal_farm.client.config.ConfigScreenSt
 public class SaltsAnimalFarmConfigScreen extends Screen {
     private final Screen parent;
     private final MutableConfig values;
-    String status = "Changes apply immediately";
+    private SettingsList settings;
+    private EditBox search;
+    private NumberField pending;
+    String status = "";
 
     public SaltsAnimalFarmConfigScreen(Screen parent) {
-        super(Component.literal("Salt's Animal Farm Config"));
+        super(Component.literal("Salt's Animal Farm"));
         this.parent = parent;
         this.values = new MutableConfig(Salts_animal_farm.CONFIG);
     }
 
     @Override
     protected void init() {
+        if (status.isEmpty()) status = defaultStatus();
         rebuildMainScreen();
+    }
+
+    private String defaultStatus() {
+        return minecraft.level != null && !minecraft.hasSingleplayerServer()
+                ? "Local settings only. The server controls gameplay."
+                : "Hover for details. Changes save locally.";
     }
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
-        graphics.centeredText(font, title, width / 2, 10, 0xFFFFFFFF);
-        graphics.text(font, Component.literal(status), 20, height - 22, status.startsWith("Invalid") ? ERROR_TEXT : MUTED_TEXT);
+        graphics.centeredText(font, title, width / 2, 6, 0xFFFFFFFF);
+        graphics.centeredText(font, Component.literal(trimToWidth(font, status, width - 20)),
+                width / 2, 18, status.startsWith("Invalid") ? ERROR_TEXT : MUTED_TEXT);
+    }
+
+    @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (pending != null && !pending.isMouseOver(event.x(), event.y())) finishEdit();
+        return super.mouseClicked(event, doubleClick);
+    }
+
+    @Override
+    public boolean keyPressed(KeyEvent event) {
+        if (event.key() == InputConstants.KEY_F && event.hasControlDown()) {
+            finishEdit();
+            setFocused(search);
+            search.setCursorPosition(search.getValue().length());
+            search.setHighlightPos(0);
+            return true;
+        }
+        if (event.key() == InputConstants.KEY_PAGEUP || event.key() == InputConstants.KEY_PAGEDOWN) {
+            int page = settings.getHeight() - 20;
+            settings.setScrollAmount(settings.scrollAmount() + (event.key() == InputConstants.KEY_PAGEUP ? -page : page));
+            return true;
+        }
+        if (event.key() == InputConstants.KEY_ESCAPE && search.isFocused() && !search.getValue().isEmpty()) {
+            search.setValue("");
+            return true;
+        }
+        return super.keyPressed(event);
+    }
+
+    private void finishEdit() {
+        if (pending != null) pending.commit(true);
     }
 
     @Override
     public void removed() {
+        finishEdit();
         ConfigPersistence.flush();
     }
 
@@ -67,20 +117,48 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     }
 
     private void rebuildMainScreen() {
+        finishEdit();
+        String query = search == null ? "" : search.getValue();
+        double scroll = settings == null ? 0 : settings.scrollAmount();
         clearWidgets();
+        int searchWidth = Math.min(280, width - 32);
+        Component hint = Component.literal("Search settings");
+        search = new EditBox(font, (width - searchWidth) / 2, 32, searchWidth, 20, hint);
+        search.setHint(hint);
+        search.setMaxLength(128);
+        search.setValue(query);
+        addRenderableWidget(search);
 
-        int listTop = 32;
-        int listHeight = Math.max(60, height - listTop - 38);
-        SettingsList settingsList = new SettingsList(minecraft, width, listHeight, listTop);
-        buildSettingsEntries(settingsList);
-        addRenderableWidget(settingsList);
+        settings = new SettingsList(minecraft, width, Math.max(60, height - 98), 60);
+        buildSettingsEntries(settings);
+        settings.filter(query);
+        settings.setScrollAmount(scroll);
+        addRenderableWidget(settings);
+        search.setResponder(text -> {
+            status = defaultStatus();
+            settings.filter(text);
+        });
 
-        addRenderableWidget(Button.builder(Component.literal("Reset All"), button -> resetAll())
+        addRenderableWidget(Button.builder(Component.literal("Reset All"), button -> confirmReset())
                 .bounds(width / 2 - 104, height - 28, 100, 20)
                 .build());
-        addRenderableWidget(Button.builder(Component.literal("Done"), button -> minecraft.gui.setScreen(parent))
+        addRenderableWidget(Button.builder(Component.literal("Done"), button -> onClose())
                 .bounds(width / 2 + 4, height - 28, 100, 20)
                 .build());
+    }
+
+    private void confirmReset() {
+        minecraft.gui.setScreen(new ConfirmScreen(confirmed -> {
+            if (confirmed) {
+                values.copyFrom(SaltsAnimalFarmConfig.DEFAULT);
+                apply("Restored all defaults");
+                settings = null;
+                search = null;
+            }
+            minecraft.gui.setScreen(this);
+        }, Component.literal("Reset all settings?"),
+                Component.literal("This restores every local setting, including the animal, threat and soft block lists."),
+                Component.literal("Reset All"), Component.literal("Cancel")));
     }
 
     private void buildSettingsEntries(SettingsList list) {
@@ -90,107 +168,104 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         boolean customPreset = selectedPreset == SaltsAnimalFarmConfig.Preset.CUSTOM;
 
         list.addSection("General");
-        list.addPreset("Preset", "Controls difficulty-tuned values. Dynamic follows the current world difficulty; Custom unlocks preset-controlled fields.", selectedPreset, this::setPreset);
         list.addBoolean(
                 "Enable Mod",
-                "Master switch for animal goals, weighted loot, fear, rain behavior, debug labels, and commands.",
+                "Toggle farm care and weight effects.",
                 values.enableMod,
                 value -> values.enableMod = value
         );
+        list.addPreset("Difficulty Preset", presetHelp(selectedPreset), selectedPreset, this::setPreset);
         list.addBoolean(
-                "Enable Rain Behavior",
-                "Animals share shelter and stay under cover. Two minutes in direct rain costs one weight point. Snow and dry biomes are exempt.",
+                "Rain Shelter",
+                "Animals seek cover in rain. Two minutes in direct rain cost one weight point. Snow and dry biomes are exempt.",
                 values.enableRainBehavior,
                 value -> values.enableRainBehavior = value
         );
-        list.addBoolean("Show Weight on Right-Click", "Show weight with an empty hand. Sneak for care details.", values.showWeightOnRightClick, value -> values.showWeightOnRightClick = value);
-        list.addInt("Minimum Weight", presetDescription("Lowest clamped weight value an animal can have.", customPreset), customPreset ? values.minimumWeight : effectiveValues.minimumWeight(), value -> values.minimumWeight = value, customPreset);
-        list.addInt("Maximum Weight", presetDescription("Highest clamped weight value an animal can reach.", customPreset), customPreset ? values.maximumWeight : effectiveValues.maximumWeight(), value -> values.maximumWeight = value, customPreset);
-        list.addInt("Positive Streak Threshold", presetDescription("Comfort successes in a row needed before each successful task starts adding weight.", customPreset), customPreset ? values.positiveTaskStreakThreshold : effectiveValues.positiveTaskStreakThreshold(), value -> values.positiveTaskStreakThreshold = value, customPreset);
-        list.addInt("Negative Streak Threshold", presetDescription("Comfort failures in a row needed before each failed task starts removing weight.", customPreset), customPreset ? values.negativeTaskStreakThreshold : effectiveValues.negativeTaskStreakThreshold(), value -> values.negativeTaskStreakThreshold = value, customPreset);
-        list.addDouble("Sick Movement Speed", "Movement speed multiplier used while an animal is sick at weight 0.", values.sickMovementSpeedMultiplier, value -> values.sickMovementSpeedMultiplier = value);
-        list.addBoolean(
-                "Allow Non-Bred Sickness",
-                "When enabled, spawn eggs, commands, natural spawns, and bred animals can all fall to weight 0.",
-                values.allowNonBredAnimalsToBecomeSick,
-                value -> values.allowNonBredAnimalsToBecomeSick = value
-        );
+        list.addBoolean("Right-Click Weight", "Right-click empty-handed to check weight. Sneak and right-click for care details even when this is off.", values.showWeightOnRightClick, value -> values.showWeightOnRightClick = value);
         list.addBoolean(
                 "Bred Animals Only",
-                "When enabled, only animals born from breeding use weight, comfort, sickness, fear, and weighted loot behavior.",
+                "Apply farm care only to animals born from breeding.",
                 values.onlyBredAnimalsUseWeightAndComfort,
                 value -> values.onlyBredAnimalsUseWeightAndComfort = value
         );
 
-        list.addSection("Lists");
+        list.addSection("Animals and blocks");
         list.addAction(
                 "Farm Animals",
-                () -> selectionSummary(values.farmAnimals, "entry", "entries"),
-                "Choose which mobs receive farm-animal behavior and weight data.",
+                values.farmAnimals.size(),
+                "Choose which animals need care and gain weight.",
                 () -> minecraft.gui.setScreen(new MobPickerScreen(this, MobListKind.FARM_ANIMALS))
         );
         list.addAction(
                 "Scary Mobs",
-                () -> selectionSummary(values.scaryMobs, "entry", "entries"),
-                "Choose which mobs farm animals treat as scary threats.",
+                values.scaryMobs.size(),
+                "Choose which mobs frighten farm animals.",
                 () -> minecraft.gui.setScreen(new MobPickerScreen(this, MobListKind.SCARY_MOBS))
         );
         list.addAction(
                 "Soft Blocks",
-                () -> selectionSummary(values.softBlocks, "entry", "entries"),
-                "Choose block tags and blocks that count as soft nap spots.",
+                values.softBlocks.size(),
+                "Choose blocks and tags for comfortable naps.",
                 () -> minecraft.gui.setScreen(new BlockPickerScreen(this))
         );
 
-        list.addInt("Feedback Budget Per Area", "Maximum comfort sound/particle bursts per 16x16 area per tick; 0 is unlimited.", values.comfortFeedbackBudgetPerAreaTick, value -> values.comfortFeedbackBudgetPerAreaTick = value);
-        list.addSection("Comfort Timing");
-        list.addInt("Average Task Delay Ticks", "Average delay between comfort task attempts. Twenty ticks is about one second.", values.comfortTaskAverageDelayTicks, value -> values.comfortTaskAverageDelayTicks = value);
-        list.addInt("Delay Jitter Ticks", "Random timing spread so animals do not all act on the same tick.", values.comfortTaskDelayJitterTicks, value -> values.comfortTaskDelayJitterTicks = value);
-        list.addInt("Linger Ticks", "Inactive. Comfort tasks finish as soon as the animal meets the requirement.", values.comfortLingerTicks, value -> values.comfortLingerTicks = value, false);
-        list.addInt("Task Reach Timeout Ticks", "Time in ticks for a walk of up to 16 steps. Longer routes get proportionally more time, up to the task limit.", values.comfortTaskReachTimeoutTicks, value -> values.comfortTaskReachTimeoutTicks = value);
-        list.addInt("Maximum Task Ticks", "Absolute safety cap for any comfort task attempt.", values.comfortMaxTaskTicks, value -> values.comfortMaxTaskTicks = value);
-        list.addDouble("Comfort Move Speed", "Movement speed used while traveling toward comfort task targets.", values.comfortMoveSpeed, value -> values.comfortMoveSpeed = value);
-
-        list.addSection("Comfort Search");
-        list.addInt("Search Radius", "Local search radius around each stop. Animals can explore up to two new areas.", values.comfortSearchRadius, value -> values.comfortSearchRadius = value);
-        list.addInt("Vertical Search", "Vertical block range above and below the animal used during target search.", values.comfortVerticalSearch, value -> values.comfortVerticalSearch = value);
-        list.addInt("Space Retarget Ticks", "Recheck the chosen open spot after this many game ticks. Only replace it if blocked.", values.comfortSpaceRetargetIntervalTicks, value -> values.comfortSpaceRetargetIntervalTicks = value);
-        list.addInt("Max Path Checks Per Search", "Maximum routes to try from one search area. Work is spread across ticks.", values.comfortMaxPathChecksPerSearch, value -> values.comfortMaxPathChecksPerSearch = value);
-        list.addInt("Pathfinding Budget Per Tick", "Shared comfort pathfinding checks allowed each server tick.", values.comfortPathfindingBudgetPerTick, value -> values.comfortPathfindingBudgetPerTick = value);
-        list.addInt("Searches Per Chunk", "Concurrent normal comfort searches starting in one chunk. Default 4, maximum 64.", values.comfortSearchesPerChunk, value -> values.comfortSearchesPerChunk = value);
-        list.addInt("Searches Per Server", "Concurrent normal comfort searches across dimensions. Default 64, maximum 512.", values.comfortSearchesPerServer, value -> values.comfortSearchesPerServer = value);
-        list.addInt("Rain Search Reserve", "Additional search capacity for rain shelter. Default 32, maximum 256.", values.comfortRainSearchReserve, value -> values.comfortRainSearchReserve = value);
-        list.addInt("Comfort Memory Radius", "Use remembered spots up to 24 blocks away by default. 0 disables memory. Maximum 64.", values.comfortMemoryRadius, value -> values.comfortMemoryRadius = value);
-
-        list.addSection("Hostile Fear");
-        list.addInt("Hostile Scare Radius", presetDescription("Distance around a farm animal scanned for scary mobs.", customPreset), customPreset ? values.hostileScareRadius : effectiveValues.hostileScareRadius(), value -> values.hostileScareRadius = value, customPreset);
-        list.addInt("Scan Interval Ticks", "How often animals scan for scary mobs. Lower values react faster but do more work.", values.hostileScanIntervalTicks, value -> values.hostileScanIntervalTicks = value);
-        list.addInt("Scan Random Offset Ticks", "Random offset applied to scare scans so animals do not all scan together.", values.hostileScanRandomOffsetTicks, value -> values.hostileScanRandomOffsetTicks = value);
-        list.addInt("Scare Cooldown Ticks", "Minimum time before the same animal can lose weight again from hostile scare behavior.", values.hostileScareCooldownTicks, value -> values.hostileScareCooldownTicks = value);
-        list.addDouble("Hostile Flee Speed", "Movement speed used when farm animals flee scary mobs.", values.hostileFleeSpeed, value -> values.hostileFleeSpeed = value);
-
-        list.addSection("Frantic Fear");
-        list.addBoolean("Lose Weight When Hit", presetDescription("Animals lose weight and panic when damaged by a player.", customPreset), customPreset ? values.loseWeightWhenHitByPlayer : effectiveValues.loseWeightWhenHitByPlayer(), value -> values.loseWeightWhenHitByPlayer = value, customPreset);
-        list.addBoolean("Lose Weight From Witnessing Death", presetDescription("Animals lose weight and panic when seeing a player kill another farm animal.", customPreset), customPreset ? values.loseWeightWhenWitnessingAnimalDeath : effectiveValues.loseWeightWhenWitnessingAnimalDeath(), value -> values.loseWeightWhenWitnessingAnimalDeath = value, customPreset);
-        list.addInt("Kill Witness Radius", "Distance from a player-caused animal death where other farm animals can witness it.", values.killWitnessRadius, value -> values.killWitnessRadius = value);
-        list.addInt("Maximum Kill Witnesses", "Maximum number of nearby farm animals processed as witnesses.", values.maxKillWitnesses, value -> values.maxKillWitnesses = value);
-        list.addInt("Frantic Duration Ticks", "How long farm animals remain frantic after player damage or death witnessing.", values.franticDurationTicks, value -> values.franticDurationTicks = value);
-        list.addInt("Frantic Repath Ticks", "How often frantic animals pick a new panic movement target.", values.franticRepathTicks, value -> values.franticRepathTicks = value);
-        list.addDouble("Frantic Move Speed", "Movement speed used while animals are frantic.", values.franticMoveSpeed, value -> values.franticMoveSpeed = value);
-
-        list.addSection("Debug");
+        list.addSection("Weight and health");
+        list.addInt("Minimum Weight", presetDescription("Set to 0 to allow sickness. Use 0 to 63, below the maximum.", customPreset), customPreset ? values.minimumWeight : effectiveValues.minimumWeight(), value -> values.minimumWeight = value, customPreset);
+        list.addInt("Maximum Weight", presetDescription("Weight needed for the largest body size. Range 1 to 64, above the minimum.", customPreset), customPreset ? values.maximumWeight : effectiveValues.maximumWeight(), value -> values.maximumWeight = value, customPreset);
+        list.addInt("Success Streak", presetDescription("Consecutive successes needed to gain weight. Minimum 1. Each further success also counts.", customPreset), customPreset ? values.positiveTaskStreakThreshold : effectiveValues.positiveTaskStreakThreshold(), value -> values.positiveTaskStreakThreshold = value, customPreset);
+        list.addInt("Failure Streak", presetDescription("Consecutive failures needed to lose weight. Minimum 1. Each further failure also counts.", customPreset), customPreset ? values.negativeTaskStreakThreshold : effectiveValues.negativeTaskStreakThreshold(), value -> values.negativeTaskStreakThreshold = value, customPreset);
         list.addBoolean(
-                "Detailed Debug Information",
-                "Verbose server logs for comfort target searching, task ticking, and completion decisions.",
+                "Wild Animal Sickness",
+                "Allow unbred animals to reach weight 0. Includes spawned animals. Requires a minimum of 0 and Bred Animals Only off.",
+                values.allowNonBredAnimalsToBecomeSick,
+                value -> values.allowNonBredAnimalsToBecomeSick = value
+        );
+        list.addDouble("Sick Speed", "Speed multiplier at weight 0. Range 0.05 to 16. A value of 1 keeps normal speed.", values.sickMovementSpeedMultiplier, value -> values.sickMovementSpeedMultiplier = value);
+
+        list.addSection("Comfort timing");
+        list.addInt("Task Delay", "Average ticks between attempts. Range 200 to 12,000,000. At normal game speed, 20 ticks take one second.", values.comfortTaskAverageDelayTicks, value -> values.comfortTaskAverageDelayTicks = value);
+        list.addInt("Delay Variation", "Random variation in ticks around the task delay. Range 0 to 6,000,000. Set to 0 for a fixed delay.", values.comfortTaskDelayJitterTicks, value -> values.comfortTaskDelayJitterTicks = value);
+        list.addInt("Travel Timeout", "Ticks to walk up to 16 steps. Longer routes get more time, up to the task limit. Range 20 to 12,000.", values.comfortTaskReachTimeoutTicks, value -> values.comfortTaskReachTimeoutTicks = value);
+        list.addInt("Task Time Limit", "Maximum ticks per comfort task. Range 20 to 24,000.", values.comfortMaxTaskTicks, value -> values.comfortMaxTaskTicks = value);
+        list.addDouble("Comfort Walk Speed", "Speed multiplier while seeking comfort. Range 0.1 to 16.", values.comfortMoveSpeed, value -> values.comfortMoveSpeed = value);
+
+        list.addSection("Comfort search");
+        list.addInt("Search Radius", "Blocks to search around each stop. Range 2 to 32. Animals can explore two more areas.", values.comfortSearchRadius, value -> values.comfortSearchRadius = value);
+        list.addInt("Vertical Search", "Blocks to check above and below the animal. Range 1 to 16.", values.comfortVerticalSearch, value -> values.comfortVerticalSearch = value);
+        list.addInt("Memory Radius", "Distance to remembered spots in blocks. Use 0 to 64. Set to 0 to disable memory.", values.comfortMemoryRadius, value -> values.comfortMemoryRadius = value);
+        list.addInt("Space Recheck", "Ticks before checking an open spot again. Animals pick a new spot only if blocked. Range 10 to 12,000.", values.comfortSpaceRetargetIntervalTicks, value -> values.comfortSpaceRetargetIntervalTicks = value);
+
+        list.addSection("Scary mobs");
+        list.addInt("Scare Radius", presetDescription("Distance in blocks to check for scary mobs. Range 4 to 64.", customPreset), customPreset ? values.hostileScareRadius : effectiveValues.hostileScareRadius(), value -> values.hostileScareRadius = value, customPreset);
+        list.addInt("Scan Interval", "Ticks between checks for scary mobs. Shorter intervals take more server time. Range 5 to 12,000,000.", values.hostileScanIntervalTicks, value -> values.hostileScanIntervalTicks = value);
+        list.addInt("Scan Variation", "Maximum extra ticks between scans. Range 0 to 6,000,000. Set to 0 for a fixed interval.", values.hostileScanRandomOffsetTicks, value -> values.hostileScanRandomOffsetTicks = value);
+        list.addInt("Scare Cooldown", "Ticks before a scare can cost weight again. Range 1 to 12,000,000.", values.hostileScareCooldownTicks, value -> values.hostileScareCooldownTicks = value);
+        list.addDouble("Flee Speed", "Speed multiplier when fleeing scary mobs. Range 0.1 to 16.", values.hostileFleeSpeed, value -> values.hostileFleeSpeed = value);
+
+        list.addSection("Player actions and panic");
+        list.addBoolean("Panic When Hit", presetDescription("A player hit causes panic and costs two weight points.", customPreset), customPreset ? values.loseWeightWhenHitByPlayer : effectiveValues.loseWeightWhenHitByPlayer(), value -> values.loseWeightWhenHitByPlayer = value, customPreset);
+        list.addBoolean("Panic After a Kill", presetDescription("Animals panic and lose two weight points if they see a player kill another farm animal.", customPreset), customPreset ? values.loseWeightWhenWitnessingAnimalDeath : effectiveValues.loseWeightWhenWitnessingAnimalDeath(), value -> values.loseWeightWhenWitnessingAnimalDeath = value, customPreset);
+        list.addInt("Witness Radius", "Blocks around a kill to check for witnesses. Range 4 to 64.", values.killWitnessRadius, value -> values.killWitnessRadius = value);
+        list.addInt("Witness Limit", "Animals checked for sight of each kill. Range 1 to 256.", values.maxKillWitnesses, value -> values.maxKillWitnesses = value);
+        list.addInt("Panic Duration", "Ticks of panic after a hit or witnessed kill. Range 20 to 12,000,000.", values.franticDurationTicks, value -> values.franticDurationTicks = value);
+        list.addInt("Panic Route Interval", "Ticks between route changes during panic. Range 5 to 12,000.", values.franticRepathTicks, value -> values.franticRepathTicks = value);
+        list.addDouble("Panic Speed", "Speed multiplier during panic. Range 0.1 to 16.", values.franticMoveSpeed, value -> values.franticMoveSpeed = value);
+
+        list.addSection("Performance");
+        list.addInt("Routes per Search", "Routes to try per search area. Work can span several ticks. Range 1 to 64.", values.comfortMaxPathChecksPerSearch, value -> values.comfortMaxPathChecksPerSearch = value);
+        list.addInt("Routes per Tick", "Shared limit on comfort path checks per server tick. Range 8 to 256.", values.comfortPathfindingBudgetPerTick, value -> values.comfortPathfindingBudgetPerTick = value);
+        list.addInt("Searches per Chunk", "Active comfort searches started in one chunk. Range 1 to 64.", values.comfortSearchesPerChunk, value -> values.comfortSearchesPerChunk = value);
+        list.addInt("Searches per Server", "Active comfort searches across all dimensions. Range 1 to 512.", values.comfortSearchesPerServer, value -> values.comfortSearchesPerServer = value);
+        list.addInt("Shelter Searches", "Extra search slots reserved for rain shelter. Range 1 to 256.", values.comfortRainSearchReserve, value -> values.comfortRainSearchReserve = value);
+        list.addInt("Feedback per Tick", "Sound and particle bursts per 16 by 16 area per tick. Range 0 to 1,024. Set to 0 for unlimited feedback.", values.comfortFeedbackBudgetPerAreaTick, value -> values.comfortFeedbackBudgetPerAreaTick = value);
+
+        list.addSection("Diagnostics");
+        list.addBoolean(
+                "Detailed Logging",
+                "Log comfort searches and outcomes on the server. Large farms can produce many messages.",
                 values.enableDetailedDebugInformation,
                 value -> values.enableDetailedDebugInformation = value
         );
-    }
-
-    private void resetAll() {
-        values.copyFrom(SaltsAnimalFarmConfig.DEFAULT);
-        apply("Reset all settings");
-        rebuildMainScreen();
     }
 
     void resetList(MobListKind kind) {
@@ -207,7 +282,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     }
 
     private void setPreset(SaltsAnimalFarmConfig.Preset preset) {
-        values.setPreset(preset, previewDifficulty());
+        values.setPreset(preset);
         apply("Updated preset");
         rebuildMainScreen();
     }
@@ -216,8 +291,17 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         return minecraft == null || minecraft.level == null ? Difficulty.NORMAL : minecraft.level.getDifficulty();
     }
 
+    private String presetHelp(SaltsAnimalFarmConfig.Preset preset) {
+        return switch (preset) {
+            case DYNAMIC -> (minecraft.level == null ? "Follows world difficulty. The title screen previews Normal."
+                    : "Follows the current world difficulty.") + " Choose Custom to edit locked settings.";
+            case CUSTOM -> "Edit weight limits, streaks and fear responses. Other presets preserve these values.";
+            default -> "Uses " + preset.displayName() + " rules on every difficulty. Choose Custom to edit locked settings.";
+        };
+    }
+
     private static String presetDescription(String description, boolean editable) {
-        return editable ? description : description + " Locked by the selected preset.";
+        return editable ? description : "Choose Custom to edit. " + description;
     }
 
     private void apply(String message) {
@@ -259,24 +343,109 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
                 .toList();
     }
 
-    private static String selectionSummary(List<String> values, String singular, String plural) {
-        int count = values == null ? 0 : values.size();
-        return count + " " + (count == 1 ? singular : plural);
+    /** Keep unfinished text out of the live config, including dependent weight bounds. */
+    private final class NumberField extends EditBox {
+        private final String label;
+        private final Consumer<String> setter;
+        private String saved;
+        private final boolean decimal;
+
+        private NumberField(Font font, String label, Number value, Consumer<String> setter, boolean active) {
+            super(font, 0, 0, 96, 20, Component.literal(label));
+            this.label = label;
+            this.setter = setter;
+            decimal = value instanceof Double;
+            saved = value.toString();
+            setMaxLength(32);
+            setValue(saved);
+            setEditable(active);
+            this.active = active;
+            setTextColor(NORMAL_TEXT);
+            setTextColorUneditable(MUTED_TEXT);
+            setResponder(text -> {
+                pending = this;
+                setTextColor(NORMAL_TEXT);
+                status = "Enter to save. Esc to cancel.";
+            });
+        }
+
+        @Override
+        public void setFocused(boolean focused) {
+            if (!focused && pending == this) commit(true);
+            super.setFocused(focused);
+        }
+
+        @Override
+        public boolean keyPressed(KeyEvent event) {
+            if (pending == this && event.key() == InputConstants.KEY_ESCAPE) {
+                setValue(saved);
+                pending = null;
+                status = "Edit canceled";
+                return true;
+            }
+            if (event.key() == InputConstants.KEY_RETURN || event.key() == InputConstants.KEY_NUMPADENTER) {
+                commit(false);
+                return true;
+            }
+            return super.keyPressed(event);
+        }
+
+        private void commit(boolean leaving) {
+            if (pending != this) return;
+            if (values.trySetNumber(getValue(), setter)) {
+                String entered = getValue().trim();
+                saved = decimal ? Double.toString(Double.parseDouble(entered)) : Integer.toString(Integer.parseInt(entered));
+                if (!saved.equals(getValue())) setValue(saved);
+                apply("Updated " + label.toLowerCase(Locale.ROOT));
+            } else {
+                if (leaving) setValue(saved);
+                status = "Invalid " + label.toLowerCase(Locale.ROOT) + (leaving ? ". Kept " + saved : ". Check the range.");
+                if (!leaving) {
+                    setTextColor(ERROR_TEXT);
+                    return;
+                }
+            }
+            pending = null;
+            setTextColor(NORMAL_TEXT);
+        }
     }
 
     private final class SettingsList extends ContainerObjectSelectionList<SettingsEntry> {
+        private final List<SettingsEntry> catalog = new ArrayList<>();
+        private final int controlWidth;
+
         private SettingsList(Minecraft minecraft, int width, int height, int y) {
-            super(minecraft, width, height, y, 34);
+            super(minecraft, width, height, y, 44);
             centerListVertically = false;
+            controlWidth = Math.clamp(getRowWidth() / 4, 82, 118);
         }
 
         @Override
         public int getRowWidth() {
-            return Math.min(740, Math.max(260, getWidth() - 72));
+            return Math.min(700, Math.max(240, getWidth() - 44));
+        }
+
+        private void filter(String text) {
+            String query = text.trim().toLowerCase(Locale.ROOT);
+            clearEntries();
+            SectionEntry heading = null;
+            boolean sectionMatch = false;
+            for (SettingsEntry entry : catalog) {
+                if (entry instanceof SectionEntry section) {
+                    heading = section;
+                    sectionMatch = section.searchText.contains(query);
+                } else if (sectionMatch || entry.searchText.contains(query)) {
+                    if (heading != null) addEntry(heading, 24);
+                    heading = null;
+                    addEntry(entry, entry.rowHeight);
+                }
+            }
+            if (children().isEmpty()) addEntry(new SectionEntry(font, "No matching settings"), 24);
+            setScrollAmount(0);
         }
 
         private void addSection(String label) {
-            addEntry(new SectionEntry(font, label), 24);
+            catalog.add(new SectionEntry(font, label));
         }
 
         private void addBoolean(String label, String description, boolean value, Consumer<Boolean> setter) {
@@ -286,12 +455,12 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         private void addBoolean(String label, String description, boolean value, Consumer<Boolean> setter, boolean active) {
             CycleButton<Boolean> control = CycleButton.onOffBuilder(value)
                     .displayOnlyValue()
-                    .create(0, 0, 124, 20, Component.empty(), (button, selected) -> {
+                    .create(0, 0, controlWidth, 20, Component.literal(label), (button, selected) -> {
                         setter.accept(selected);
                         apply("Updated " + label.toLowerCase(Locale.ROOT));
                     });
             control.active = active;
-            addEntry(new WidgetEntry(font, label, description, control, 124), 38);
+            addSetting(label, description, control);
         }
 
         private void addInt(String label, String description, int value, IntConsumer setter) {
@@ -299,75 +468,41 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         }
 
         private void addInt(String label, String description, int value, IntConsumer setter, boolean active) {
-            EditBox control = new EditBox(font, 0, 0, 96, 20, Component.literal(label));
-            control.setMaxLength(12);
-            control.setTextColor(NORMAL_TEXT);
-            control.setTextColorUneditable(NORMAL_TEXT);
-            control.setValue(Integer.toString(value));
-            control.setEditable(active);
-            control.active = active;
-            control.setResponder(text -> {
-                if (!control.isActive()) {
-                    return;
-                }
-
-                try {
-                    setter.accept(Integer.parseInt(text.trim()));
-                    control.setTextColor(NORMAL_TEXT);
-                    apply("Updated " + label.toLowerCase(Locale.ROOT));
-                } catch (NumberFormatException exception) {
-                    control.setTextColor(ERROR_TEXT);
-                    status = "Invalid number: " + label;
-                }
-            });
-            addEntry(new WidgetEntry(font, label, description, control, 96), 38);
+            addSetting(label, description, new NumberField(font, label, value,
+                    text -> setter.accept(Integer.parseInt(text)), active));
         }
 
         private void addDouble(String label, String description, double value, Consumer<Double> setter) {
-            addDouble(label, description, value, setter, true);
-        }
-
-        private void addDouble(String label, String description, double value, Consumer<Double> setter, boolean active) {
-            EditBox control = new EditBox(font, 0, 0, 96, 20, Component.literal(label));
-            control.setMaxLength(12);
-            control.setTextColor(NORMAL_TEXT);
-            control.setTextColorUneditable(NORMAL_TEXT);
-            control.setValue(Double.toString(value));
-            control.setEditable(active);
-            control.active = active;
-            control.setResponder(text -> {
-                if (!control.isActive()) {
-                    return;
-                }
-
-                try {
-                    setter.accept(Double.parseDouble(text.trim()));
-                    control.setTextColor(NORMAL_TEXT);
-                    apply("Updated " + label.toLowerCase(Locale.ROOT));
-                } catch (NumberFormatException exception) {
-                    control.setTextColor(ERROR_TEXT);
-                    status = "Invalid number: " + label;
-                }
-            });
-            addEntry(new WidgetEntry(font, label, description, control, 96), 38);
+            addSetting(label, description, new NumberField(font, label, value,
+                    text -> setter.accept(Double.parseDouble(text)), true));
         }
 
         private void addPreset(String label, String description, SaltsAnimalFarmConfig.Preset value, Consumer<SaltsAnimalFarmConfig.Preset> setter) {
-            Button control = Button.builder(Component.literal(value.displayName()), button -> setter.accept(value.next()))
-                    .bounds(0, 0, 124, 20)
-                    .build();
-            addEntry(new WidgetEntry(font, label, description, control, 124), 38);
+            addSetting(label, description, Button.builder(Component.literal(value.displayName()), button -> setter.accept(value.next()))
+                    .createNarration(text -> Component.literal(label + ", ").append(text.get()))
+                    .bounds(0, 0, controlWidth, 20).build());
         }
 
-        private void addAction(String label, SummarySupplier summarySupplier, String description, Runnable action) {
-            Button control = Button.builder(Component.literal("Edit"), button -> action.run())
-                    .bounds(0, 0, 124, 20)
-                    .build();
-            addEntry(new ActionEntry(font, label, summarySupplier, description, control, 124), 38);
+        private void addAction(String label, int count, String description, Runnable action) {
+            addSetting(label, description, Button.builder(Component.literal("Edit (" + count + ")"), button -> action.run())
+                    .createNarration(text -> Component.literal(label + ", ").append(text.get()))
+                    .bounds(0, 0, controlWidth, 20).build());
+        }
+
+        private void addSetting(String label, String description, AbstractWidget control) {
+            control.setWidth(controlWidth);
+            catalog.add(new WidgetEntry(font, label, description, control, getRowWidth() - controlWidth - 24));
         }
     }
 
     private abstract static class SettingsEntry extends ContainerObjectSelectionList.Entry<SettingsEntry> {
+        final String searchText;
+        final int rowHeight;
+
+        SettingsEntry(String text, int height) {
+            searchText = text.toLowerCase(Locale.ROOT);
+            rowHeight = height;
+        }
     }
 
     private static final class SectionEntry extends SettingsEntry {
@@ -375,6 +510,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         private final String label;
 
         private SectionEntry(Font font, String label) {
+            super(label, 24);
             this.font = font;
             this.label = label;
         }
@@ -395,41 +531,71 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         }
     }
 
-    private static class WidgetEntry extends SettingsEntry {
-        protected final Font font;
-        protected final String label;
-        protected final String description;
-        protected final AbstractWidget control;
-        protected final int controlWidth;
+    private static final class WidgetEntry extends SettingsEntry {
+        private final Font font;
+        private final AbstractWidget control;
         private final List<AbstractWidget> widgets;
+        private final List<FormattedCharSequence> labelLines;
+        private final List<FormattedCharSequence> helpLines;
+        private final List<FormattedCharSequence> tooltip;
+        private long hoverStart;
 
-        private WidgetEntry(Font font, String label, String description, AbstractWidget control, int controlWidth) {
+        private static List<FormattedCharSequence> visibleHelp(Font font, String description, int width) {
+            List<FormattedCharSequence> lines = font.split(Component.literal(description), width);
+            int stop = description.indexOf(". ");
+            if (lines.size() <= 2 || stop < 0) return lines;
+            return font.split(Component.literal(description.substring(0, stop + 1)), width);
+        }
+
+        private WidgetEntry(Font font, String label, String description, AbstractWidget control, int textWidth) {
+            this(font, label, description, control,
+                    font.split(Component.literal(label), textWidth),
+                    visibleHelp(font, description, textWidth));
+        }
+
+        private WidgetEntry(Font font, String label, String description, AbstractWidget control,
+                            List<FormattedCharSequence> labels, List<FormattedCharSequence> lines) {
+            super(label + " " + description, Math.max(36, 13 + (labels.size() + lines.size()) * (font.lineHeight + 1)));
             this.font = font;
-            this.label = label;
-            this.description = description;
             this.control = control;
-            this.controlWidth = controlWidth;
-            this.widgets = List.of(control);
+            widgets = List.of(control);
+            labelLines = labels;
+            helpLines = lines;
+            Component help = Component.literal(label + "\n" + description);
+            tooltip = font.split(help, 240);
+            control.setTooltip(Tooltip.create(help));
+            control.setTooltipDelay(Duration.ofMillis(550));
         }
 
         @Override
         public void extractContent(GuiGraphicsExtractor graphics, int mouseX, int mouseY, boolean hovered, float partialTick) {
             int x = getX();
             int y = getY();
-            int width = getWidth();
-            int height = getHeight() - 2;
-
-            graphics.fill(x, y + 1, x + width, y + height, hovered ? ROW_HOVER_BACKGROUND : ROW_BACKGROUND);
-            int controlX = getContentRight() - controlWidth;
-            int controlY = getContentY() + 8;
+            int right = x + getWidth();
+            graphics.fill(x, y + 1, right, y + getHeight() - 2, hovered ? ROW_HOVER_BACKGROUND : ROW_BACKGROUND);
+            int controlX = getContentRight() - control.getWidth();
             control.setX(controlX);
-            control.setY(controlY);
-            control.setWidth(controlWidth);
-
-            int labelWidth = Math.max(70, controlX - getContentX() - 12);
-            graphics.text(font, Component.literal(trimToWidth(font, label, labelWidth)), getContentX(), getContentY() + 5, NORMAL_TEXT);
-            graphics.text(font, Component.literal(trimToWidth(font, description, labelWidth)), getContentX(), getContentY() + 18, MUTED_TEXT);
+            control.setY(y + (getHeight() - control.getHeight()) / 2);
+            int lineY = y + 6;
+            for (FormattedCharSequence label : labelLines) {
+                graphics.text(font, label, getContentX() + 4, lineY, control.active ? NORMAL_TEXT : SECTION_TEXT);
+                lineY += font.lineHeight + 1;
+            }
+            lineY += 2;
+            for (FormattedCharSequence line : helpLines) {
+                graphics.text(font, line, getContentX() + 4, lineY, MUTED_TEXT);
+                lineY += font.lineHeight + 1;
+            }
             control.extractRenderState(graphics, mouseX, mouseY, partialTick);
+            if (hovered && mouseX < controlX) {
+                long now = System.nanoTime();
+                if (hoverStart == 0) hoverStart = now;
+                if (now - hoverStart > 550_000_000L) {
+                    graphics.setTooltipForNextFrame(tooltip, mouseX, mouseY);
+                }
+            } else {
+                hoverStart = 0;
+            }
         }
 
         @Override
@@ -441,25 +607,5 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         public List<? extends NarratableEntry> narratables() {
             return widgets;
         }
-    }
-
-    private static final class ActionEntry extends WidgetEntry {
-        private final SummarySupplier summarySupplier;
-
-        private ActionEntry(Font font, String label, SummarySupplier summarySupplier, String description, Button control, int controlWidth) {
-            super(font, label, description, control, controlWidth);
-            this.summarySupplier = summarySupplier;
-        }
-
-        @Override
-        public void extractContent(GuiGraphicsExtractor graphics, int mouseX, int mouseY, boolean hovered, float partialTick) {
-            control.setMessage(Component.literal("Edit (" + summarySupplier.summary() + ")"));
-            super.extractContent(graphics, mouseX, mouseY, hovered, partialTick);
-        }
-    }
-
-    @FunctionalInterface
-    private interface SummarySupplier {
-        String summary();
     }
 }

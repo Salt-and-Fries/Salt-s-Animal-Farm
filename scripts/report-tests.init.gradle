@@ -8,6 +8,7 @@ gradle.projectsEvaluated {
         def compile = target.tasks.register('compileReportRegression', JavaCompile) {
             dependsOn(target.tasks.named('classes'))
             source(rootProject.file('scripts/tests/ReportRegression.java'))
+            source(rootProject.file('scripts/tests/ConfigMenuRegression.java'))
             classpath = main.compileClasspath + main.output + libraries
             destinationDirectory.set(output)
             javaCompiler.set(target.tasks.named('compileJava', JavaCompile).get().javaCompiler)

@@ -276,7 +276,7 @@ weight `0`.
 - `loseWeightWhenWitnessingAnimalDeath`
 
 The in-game config screen locks preset-controlled fields unless `custom` is
-selected.
+selected. Switching presets preserves your saved Custom values.
 
 ## Weight System
 
@@ -316,7 +316,7 @@ outward on wider chickens. A sick animal has its normal body size.
 
 ### Checking Weight
 
-`showWeightOnRightClick` defaults to `false`. Enable **Show Weight on Right-Click**
+`showWeightOnRightClick` defaults to `false`. Enable **Right-Click Weight**
 to restore the numeric action bar. With the setting off, ordinary right-clicks
 pass through and sneaking with an empty hand shows care details without the
 number. The `/animalfarm inspect` command still shows the full report.
@@ -486,7 +486,7 @@ Default timing:
 | `comfortSearchesPerChunk` | `4` | Active ordinary searches per starting chunk. |
 | `comfortSearchesPerServer` | `64` | Active ordinary searches across all dimensions. |
 | `comfortRainSearchReserve` | `32` | Extra search slots for rain cover. |
-| `comfortLingerTicks` | `20` | Kept for config compatibility and read-only in the menu. Animals complete tasks immediately when the condition is met. |
+| `comfortLingerTicks` | `20` | Kept in JSON for compatibility and hidden in the menu. Animals complete tasks immediately when the condition is met. |
 | `comfortTaskReachTimeoutTicks` | `200` | Time allowed to reach or satisfy a target. |
 | `comfortMaxTaskTicks` | `600` | Configured maximum task duration. |
 | `comfortMoveSpeed` | `1.0` | Movement speed while traveling to comfort targets. |
@@ -775,8 +775,7 @@ Animals waiting outside the search queue are excluded from these counts.
 ## Rain Behavior
 
 New configurations enable rain behavior by default. Existing explicit
-settings are preserved. If you previously turned it off, switch on **Enable
-Rain Behavior** in the config screen or set this value in the server config.
+settings are preserved. If you previously turned it off, switch on **Rain Shelter** in the config screen or set this value in the server config.
 
 ```json
 "enableRainBehavior": true
@@ -1215,63 +1214,56 @@ Notes:
 
 ## In-Game Config Screen
 
-The mod includes an in-game config screen.
+Open the menu with `/animalfarm config`, through the Forge or NeoForge mod
+list, or through Mod Menu on Fabric.
 
-It can be opened through:
+**Changes are local.** In single-player the integrated server uses these
+settings. On a dedicated server, edit the server's own config file and run
+`/animalfarm reload` as an operator to change gameplay for everyone.
 
-- `/animalfarm config`
-- Forge/NeoForge's mod config screen integration.
-- Mod Menu on every Fabric target when the matching Mod Menu version is installed.
-
-The config screen:
-
-- Applies validated changes immediately.
-- Debounces JSON persistence by 400 ms on a dedicated writer and flushes on screen exit/server stop.
-- Saves changes to `config/salts_animal_farm.json`.
-- Shows a status message at the bottom.
-- Has a `Reset All` button.
-- Has list-specific reset buttons for farm animals, scary mobs, and soft blocks.
-
-The config screen edits the local mod config for the environment where the
-screen is running. In single-player, that can affect the active integrated
-server. On a dedicated server, gameplay uses the server's own config file; the
-client screen does not push config changes back to the dedicated server.
+- Press **Ctrl+F** to search setting names, sections and descriptions. Press
+  **Esc** in a populated search field to clear it.
+- Hover over a setting for its full description, units and limits. Choose
+  **Custom** under **Difficulty Preset** to edit preset-controlled settings.
+- Press **Enter** or leave a numeric field to apply a valid change. Press
+  **Esc** while editing to discard the draft. An invalid entry leaves the
+  previous value in place. The minimum weight must stay below the maximum.
+- Switches and list edits take effect as you change them. The mod writes
+  `config/salts_animal_farm.json` after 400 ms without changes and flushes
+  pending writes on screen exit or server shutdown.
+- **Reset All** restores every local setting and list. **Reset List** restores
+  only the list you have open. Both ask for confirmation.
 
 ### Main Config Sections
 
-The main screen contains these sections:
-
-- General
-- Lists
-- Comfort Timing
-- Comfort Search
-- Hostile Fear
-- Frantic Fear
-- Debug
+| Section | What you can change |
+| --- | --- |
+| General | Mod switch, difficulty, rain shelter, right-click weight and breeding requirements |
+| Animals and blocks | Farm animals, scary mobs and soft blocks |
+| Weight and health | Weight limits, streaks and sickness |
+| Comfort timing | Task delays, time limits and walking speed |
+| Comfort search | Search distances, memory and rechecking space |
+| Scary mobs | Detection, cooldown and fleeing |
+| Player actions and panic | Hits, witnesses and panic movement |
+| Performance | Search limits, shelter capacity, sound and particle limits |
+| Diagnostics | Detailed server logging |
 
 ### Mob List Pickers
 
-The farm animal and scary mob list screens include:
+Search by name or ID. Farm Animals starts with the passive filter and Scary
+Mobs starts with the monster filter. Switch to **All mobs** to broaden the
+results. The number beside Edit counts configured entries, so a tag counts
+once regardless of how many mobs it contains.
 
-- Search.
-- A passive-mob filter for farm animals.
-- A filter to hide passive mobs for scary mobs.
-- Selectable known mob entries.
-- Custom entity id entries.
-- Reset list button.
-- Entity previews when a renderer is available.
+**Add Custom** accepts a lowercase entity ID such as `modname:entity` or
+a tag such as `#minecraft:undead`. You can prepare an entry for a mod that
+isn't loaded. The dialog checks the format and warns about duplicates.
 
-Selecting a mob that is currently included by a tag expands that tag into its
-individual entries except for the mob being toggled. This lets the screen remove
-a specific mob from a tag-backed selection.
-
-Custom mob entries accept direct entity ids like:
-
-```text
-modname:entity
-```
-
-Custom mob entries do not accept tags through the custom-entry dialog.
+Mob and block pickers use the world's loaded tags while playing. At the
+title screen they preview bundled data, which can differ from server data
+packs. Removing one member of a selected tag requires confirmation because
+the menu replaces the tag with individual IDs for the remaining members.
+Future changes to that tag will no longer apply to the list.
 
 ### Soft Block Picker
 
@@ -1312,8 +1304,8 @@ If the file cannot be read or parsed, the mod logs a warning and uses defaults
 for that run.
 
 The config file is loaded during mod initialization. Manual edits take effect
-after `/animalfarm reload` (operator) or a full game/server restart. In-game
-screen changes apply immediately to the local instance.
+after `/animalfarm reload` (operator) or a full game/server restart. The menu
+applies confirmed changes locally.
 
 ## Full Default Config Values
 
@@ -1632,7 +1624,7 @@ their existing ordinary ranges. Custom safety ceilings are:
 `comfortFeedbackBudgetPerAreaTick` defaults to `64`: at most 64 comfort sound/particle
 bursts per 16x16 horizontal area per tick. Set it to `0` for unlimited feedback, or
 choose `1..1024`. Weight, task statistics, fear state, and loot are never skipped by
-this cosmetic limit. This setting is available in JSON and as Feedback Budget Per Area in the config screen.
+this cosmetic limit. This setting is available in JSON and under **Performance → Feedback per Tick**.
 
 ### Audit Coverage
 
