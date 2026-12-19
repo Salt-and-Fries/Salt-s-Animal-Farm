@@ -32,6 +32,14 @@ subprojects {
     if (name in listOf("fabric", "forge", "neoforge")) {
         val game = parent!!.name
         pluginManager.withPlugin("java") {
+            // Prism resolves a concrete game version. Both loader distributions
+            // cover the patch line, including their source archives.
+            if (game == "26.4.1") {
+                val distribution = extensions.getByType<BasePluginExtension>().archivesName.map {
+                    it.replace("-26.4.1-", "-26.4.x-")
+                }
+                tasks.withType<Jar>().configureEach { archiveBaseName.set(distribution) }
+            }
             extensions.getByType<SourceSetContainer>().named("main") {
                 when (game) {
                     "1.20.1", "1.21.1" -> resources.srcDir(classicArt)
@@ -52,6 +60,8 @@ prism {
     }
 
     version("26.4.1") {
+        minecraftVersions("26.4", "26.4.1")
+
         common {
             compileOnly("com.google.code.gson:gson:2.10.1")
         }

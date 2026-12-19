@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import struct
 import zipfile
+from release_artifacts import installable_jar
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = re.search(r"^mod_version=(.+)$", (ROOT / "gradle.properties").read_text(), re.M).group(1).strip()
@@ -37,16 +38,15 @@ for game in sorted((ROOT / "versions").iterdir()):
     for loader in ("fabric", "forge", "neoforge"):
         if not (game / loader / "src/main").is_dir():
             continue
-        jars = list((game / loader / "build/libs").glob(f"*-{VERSION}.jar"))
-        assert len(jars) == 1, (game.name, loader, jars)
-        with zipfile.ZipFile(jars[0]) as jar:
+        jar_path = installable_jar(game, loader, VERSION)
+        with zipfile.ZipFile(jar_path) as jar:
             assert not any(name.endswith("ClientMixinSmoke.class") for name in jar.namelist()), "Test harness leaked into a release jar"
             mixins = json.loads(jar.read("salts_animal_farm.mixins.json"))
             assert "client.SheepCoatMixin" in mixins["client"] and "ShelteredMovementMixin" in mixins["mixins"]
             assert PACKAGE + "entity/FarmComfortMemory.class" in jar.namelist()
             assert PACKAGE + "entity/FarmAnimalComfortResultCache.class" not in jar.namelist()
             check_skins(jar, game.name)
-            assert "client.ClientDisconnectMixin" in mixins["client"], jars[0]
+            assert "client.ClientDisconnectMixin" in mixins["client"], jar_path
             hook = jar.read(PACKAGE + "mixin/client/ClientDisconnectMixin.class")
             if loader == "fabric" and game.name in ("1.20.1", "1.21.1", "1.21.11"):
                 owner = "net/minecraft/class_634" if game.name == "1.20.1" else "net/minecraft/class_8673"
@@ -54,35 +54,39 @@ for game in sorted((ROOT / "versions").iterdir()):
             else:
                 owner = "net/minecraft/client/multiplayer/" + ("ClientPacketListener" if game.name == "1.20.1" else "ClientCommonPacketListenerImpl")
                 method = "onDisconnect"
-            assert owner.encode() in hook and method.encode() in hook, (jars[0], owner, method)
-            assert b"onDisconnect" not in jar.read(PACKAGE + "mixin/client/ClientTagsMixin.class"), jars[0]
-            assert PACKAGE + "entity/FarmAnimalInspection.class" in jar.namelist(), jars[0]
-            assert PACKAGE + "client/FarmTeardropProvider.class" in jar.namelist(), jars[0]
+            assert owner.encode() in hook and method.encode() in hook, (jar_path, owner, method)
+            assert b"onDisconnect" not in jar.read(PACKAGE + "mixin/client/ClientTagsMixin.class"), jar_path
+            assert PACKAGE + "entity/FarmAnimalInspection.class" in jar.namelist(), jar_path
+            assert PACKAGE + "client/FarmTeardropProvider.class" in jar.namelist(), jar_path
             for mood in ("happy", "sad"):
                 name = f"animal_{mood}_particles"
                 path = f"assets/salts_animal_farm/textures/particle/salts_animal_farm/{name}.png"
-                assert jar.read(path) == (ROOT / "shared" / path).read_bytes(), (jars[0], path)
+                assert jar.read(path) == (ROOT / "shared" / path).read_bytes(), (jar_path, path)
                 particle = json.loads(jar.read(f"assets/salts_animal_farm/particles/{name}.json"))
-                assert particle["textures"] == [f"salts_animal_farm:{name}"], (jars[0], name)
+                assert particle["textures"] == [f"salts_animal_farm:{name}"], (jar_path, name)
             if loader == "fabric":
                 metadata = json.loads(jar.read("fabric.mod.json"))
-                assert "Magex.ya" in metadata["description"], jars[0]
-                assert metadata["version"] == VERSION, jars[0]
-                assert metadata["depends"]["minecraft"] == game.name, jars[0]
-                assert metadata["entrypoints"]["modmenu"] == ["org.betterLostItems.salts_animal_farm.fabric.SaltsAnimalFarmModMenu"], jars[0]
+                assert "Magex.ya" in metadata["description"], jar_path
+                assert metadata["version"] == VERSION, jar_path
+                expected = "26.4.*" if game.name == "26.4.1" else game.name
+                assert metadata["depends"]["minecraft"] == expected, jar_path
+                assert metadata["entrypoints"]["modmenu"] == ["org.betterLostItems.salts_animal_farm.fabric.SaltsAnimalFarmModMenu"], jar_path
                 assert "modmenu" not in metadata["depends"], "Mod Menu must remain optional"
-                assert PACKAGE + "fabric/SaltsAnimalFarmModMenu.class" in jar.namelist(), jars[0]
+                assert PACKAGE + "fabric/SaltsAnimalFarmModMenu.class" in jar.namelist(), jar_path
             else:
                 descriptor = "META-INF/mods.toml" if loader == "forge" else "META-INF/neoforge.mods.toml"
                 metadata = jar.read(descriptor).decode("utf-8")
-                assert "Magex.ya" in metadata, jars[0]
-                assert f'versionRange = "[{game.name}]"' in metadata, jars[0]
+                assert "Magex.ya" in metadata, jar_path
                 if game.name == "26.4.1":
-                    assert 'iconFile = "icon.png"' in metadata and "icon.png" in jar.namelist(), jars[0]
+                    assert 'versionRange = "[26.4,26.5)"' in metadata, jar_path
+                    assert 'versionRange = "[26.4.0.34-beta,26.5)"' in metadata, jar_path
+                    assert 'iconFile = "icon.png"' in metadata and "icon.png" in jar.namelist(), jar_path
+                else:
+                    assert f'versionRange = "[{game.name}]"' in metadata, jar_path
                 client = jar.read(PACKAGE + "neoforge/SaltsAnimalFarmNeoForgeClient.class")
                 factory = b"ConfigScreenHandler$ConfigScreenFactory" if loader == "forge" else b"IConfigScreenFactory"
-                assert factory in client and b"SaltsAnimalFarmConfigScreen" in client, jars[0]
-        results.append({"target": f"{game.name}:{loader}", "passed": True, "jar": str(jars[0].relative_to(ROOT))})
+                assert factory in client and b"SaltsAnimalFarmConfigScreen" in client, jar_path
+        results.append({"target": f"{game.name}:{loader}", "passed": True, "jar": str(jar_path.relative_to(ROOT))})
         print("PASS", results[-1]["target"])
 assert len(results) == 14, results
 (ROOT / "build/report-fixes-artifacts.json").write_text(json.dumps(results, indent=2), encoding="utf-8")

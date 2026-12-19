@@ -25,9 +25,9 @@ The mod is built around a simple loop:
 
 The project currently defines builds for:
 
-- Minecraft `26.4.1`
-  - Fabric Loader `0.20.1` with Fabric API `0.170.0+26.4.1` (optional Mod Menu `22.0.0-rc.3`)
-  - NeoForge `26.4.1.3-beta`
+- Minecraft `26.4.x` (one jar per loader, tested on `26.4` and `26.4.1`)
+  - Fabric Loader `0.20.1` or newer with Fabric API for the installed game version
+  - NeoForge `26.4.0.34-beta` or newer in the 26.4 series, matched to the game version
 - Minecraft `26.3`
   - Fabric
   - NeoForge
@@ -52,9 +52,24 @@ in Mod Menu when a matching Mod Menu version is installed. The screen is bundled
 with this mod; Cloth Config and YACL are not required. Forge and NeoForge expose
 the same screen through their mod lists.
 
+### Choosing a 26.4.x build
+
+Use the same `26.4.x` mod jar for both patches on your chosen loader. These
+are the combinations tested so far. Keep the Minecraft version the same on
+the client and server. Test later patches before upgrading a world.
+
+| Minecraft | Fabric API | NeoForge |
+| --- | --- | --- |
+| 26.4 | `0.169.4+26.4` | `26.4.0.34-beta` |
+| 26.4.1 | `0.170.0+26.4.1` | `26.4.1.3-beta` |
+
+### Source layout
+
 All fourteen loader targets live on the same branch under `versions/<minecraft-version>/`.
 Each version has its own `common` gameplay sources and loader-specific sources.
 Gameplay changes must be ported to each version's common sources.
+The `26.4.x` builds share a single source tree and compile against `26.4.1`.
+Use `26.4.1` in source paths, Gradle tasks and development test commands.
 
 ### Building
 
@@ -65,9 +80,11 @@ Java toolchains needed for older Minecraft versions.
 # Build all Minecraft versions and loaders.
 .\gradlew.bat build
 
-# Build one version and loader.
+# Build the 26.4.x jars.
 .\gradlew.bat :26.4.1:fabric:build
 .\gradlew.bat :26.4.1:neoforge:build
+
+# Build other versions individually.
 .\gradlew.bat :26.3:fabric:build
 .\gradlew.bat :26.3:neoforge:build
 .\gradlew.bat :26.2:fabric:build
@@ -75,10 +92,10 @@ Java toolchains needed for older Minecraft versions.
 ```
 
 Installable jars are written to `versions/<minecraft-version>/<loader>/build/libs/`.
-Choose the jar for your exact Minecraft version and loader, without the
+Choose the jar for your supported Minecraft version and loader, without the
 `-sources` suffix. Fabric builds also need the matching Fabric API installed.
-The Minecraft version requirement in each loader's metadata prevents installing
-a jar on another Minecraft version.
+The 26.4.x jars declare a Minecraft version range. All other jars require
+their exact Minecraft version.
 
 ### Dedicated Server Compatibility Checks
 

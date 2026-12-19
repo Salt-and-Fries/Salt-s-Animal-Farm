@@ -29,11 +29,12 @@ public final class AnimalArtTemplates {
         for (String version : List.of("1.20.1", "1.21.1", "1.21.11", "26.1.2", "26.2", "26.3", "26.4.1")) {
             boolean modern = version.startsWith("26.");
             boolean early = version.equals("1.20.1") || version.equals("1.21.1");
-            Path folder = output.resolve(version);
+            String label = version.equals("26.4.1") ? "26.4.x" : version;
+            Path folder = output.resolve(label);
             Path pack = folder.resolve("pack");
             Files.createDirectories(pack.resolve(ROOT));
             String meta = Files.readString(Path.of("versions", version, "common/src/main/resources/pack.mcmeta"));
-            writeOnce(pack.resolve("pack.mcmeta"), meta.replace("Salt's Animal Farm resources", "Farm artwork " + version));
+            writeOnce(pack.resolve("pack.mcmeta"), meta.replace("Salt's Animal Farm resources", "Farm artwork " + label));
             Path dest = folder.resolve("paint").resolve(ROOT);
             for (String mood : List.of("happy", "sad")) {
                 String sprite = "particle/salts_animal_farm/animal_" + mood + "_particles.png";
