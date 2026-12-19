@@ -439,7 +439,7 @@ candidates are treated as bred for this option.
 
 Sick configured farm animals:
 
-- Use a matching `_sick.png` skin if the active pack supplies one.
+- Use a matching `_sick.png` skin from the mod or an enabled resource pack.
 - Move more slowly.
 - Cannot enter love mode.
 - Cannot mate.
@@ -1122,7 +1122,13 @@ keeps the active skin with no color tint. The six default species support sick
 skins, including variants with distinct textures. For example, a cow skin at
 `minecraft:textures/entity/cow/cow.png` uses `entity/cow/cow_sick.png`.
 A temperate calf on 26.x uses `entity/cow/cow_temperate_baby_sick.png`.
-Ordinary sheep wool, saddles and other separate equipment layers still render.
+
+Minecraft 26.3 includes malnutrition skins for all three adult cow, pig and
+chicken variants, all eight adult rabbit skins and adult sheep. Sheep have
+separate `sheep_sick.png`, `sheep_wool_sick.png` and
+`sheep_wool_undercoat_sick.png` files under `entity/sheep/`. Shearing and
+dye colors still work. Babies and mooshrooms keep their usual appearance
+unless a resource pack supplies matching sick skins.
 
 | Particle | PNG path relative to the textures folder | Default sprite |
 | --- | --- | --- |

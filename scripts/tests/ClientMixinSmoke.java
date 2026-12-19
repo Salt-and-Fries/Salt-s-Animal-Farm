@@ -15,6 +15,7 @@ public final class ClientMixinSmoke implements PreLaunchEntrypoint {
                     "net.minecraft.client.model.geom.ModelPart$Cube",
                     "net.minecraft.client.renderer.entity.EntityRenderer",
                     "net.minecraft.client.renderer.entity.LivingEntityRenderer",
+                    "net.minecraft.client.renderer.entity.layers.RenderLayer",
                     "org.betterLostItems.salts_animal_farm.client.FarmTeardropProvider$Drop",
                     "org.betterLostItems.salts_animal_farm.client.config.SaltsAnimalFarmConfigScreen"}) {
                 Class.forName(name, false, loader).getDeclaredMethods();

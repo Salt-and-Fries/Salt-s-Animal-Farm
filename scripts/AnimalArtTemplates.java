@@ -19,7 +19,7 @@ public final class AnimalArtTemplates {
                 Open the folder for your Minecraft version. The paint folder holds both 8x8
                 particle sprites and blank canvases for every supported base skin. Paint the complete
                 skin on the matching canvas. A sick skin replaces the full base texture.
-                The game supplies separate layers such as sheep wool and saddles.
+                On 26.3 you can also paint the wool and undercoat layers for sheep.
 
                 Copy only finished PNGs from paint to pack, preserving their paths under assets.
                 Put pack in your resourcepacks folder, enable it and reload with F3 + T.
@@ -63,6 +63,11 @@ public final class AnimalArtTemplates {
             }
             skin(entity, "sheep/sheep", 64, 32);
             if (modern) skin(entity, "sheep/sheep_baby", 64, 32);
+            if (version.equals("26.3")) {
+                skin(entity, "sheep/sheep_wool", 64, 32);
+                skin(entity, "sheep/sheep_wool_undercoat", 64, 32);
+                skin(entity, "sheep/sheep_wool_baby", 64, 32);
+            }
             for (String color : RABBITS) {
                 String name = (modern ? "rabbit/rabbit_" : "rabbit/") + color;
                 skin(entity, name, 64, modern ? 64 : 32);
