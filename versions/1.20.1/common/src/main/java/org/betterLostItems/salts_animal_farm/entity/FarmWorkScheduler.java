@@ -7,6 +7,7 @@ import org.betterLostItems.salts_animal_farm.debug.AnimalFarmDebugDataSender;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.pathfinder.Path;
@@ -209,17 +210,30 @@ public final class FarmWorkScheduler {
             nextTick = now + INTERVAL;
         }
 
-        private static void emit(ServerLevel level, Animal animal) {
-            level.sendParticles(FarmParticles.SAD, animal.getX(), animal.getY() + animal.getBbHeight() + 0.12,
-                    animal.getZ(), 2, 0.0, 0.035, 0.0, 0.0);
+        private static void emit(ServerLevel level, Animal animal, double forward) {
+            float yaw = animal.getYHeadRot() * Mth.DEG_TO_RAD;
+            level.sendParticles(FarmParticles.SAD,
+                    animal.getX() - Mth.sin(yaw) * forward, animal.getY() + animal.getBbHeight() + 0.12,
+                    animal.getZ() + Mth.cos(yaw) * forward, 2, 0.0, 0.035, 0.0, 0.0);
         }
+    }
+
+    // Escape goals tick less often than the server. Emit one pair at a time so stopping
+    // the goal ends the spray immediately, without queuing overlapping comfort bursts.
+    public static long tickFearSweat(Animal animal, long nextTick) {
+        long now = animal.level().getGameTime();
+        if (now < nextTick) return nextTick;
+        if (animal.level() instanceof ServerLevel level && FarmFeedbackLimiter.allow(animal)) {
+            SweatSpray.emit(level, animal, animal.getBbWidth() * 0.65);
+        }
+        return now + SweatSpray.INTERVAL;
     }
 
     public static void startSweat(Animal animal) {
         if (!(animal.level() instanceof ServerLevel level)) return;
         MinecraftServer server = level.getServer();
         FarmWorkScheduler scheduler = SERVERS.computeIfAbsent(server, ignored -> new FarmWorkScheduler());
-        SweatSpray.emit(level, animal);
+        SweatSpray.emit(level, animal, 0.0);
         scheduler.sprays.addLast(new SweatSpray(animal, server.getTickCount()));
     }
 
@@ -229,7 +243,7 @@ public final class FarmWorkScheduler {
             Animal animal = spray.owner.get();
             if (animal == null || !animal.isAlive() || !(animal.level() instanceof ServerLevel level)
                     || !SaltsAnimalFarmConfigLists.isManagedFarmAnimal(animal)) continue;
-            if (FarmFeedbackLimiter.allow(animal)) SweatSpray.emit(level, animal);
+            if (FarmFeedbackLimiter.allow(animal)) SweatSpray.emit(level, animal, 0.0);
             if (--spray.remaining > 0) {
                 spray.nextTick = tick + SweatSpray.INTERVAL;
                 sprays.addLast(spray);

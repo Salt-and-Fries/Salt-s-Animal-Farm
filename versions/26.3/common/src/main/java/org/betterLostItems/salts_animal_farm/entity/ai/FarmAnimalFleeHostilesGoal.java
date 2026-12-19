@@ -9,6 +9,7 @@ import org.betterLostItems.salts_animal_farm.Salts_animal_farm;
 import org.betterLostItems.salts_animal_farm.api.WeightedFarmAnimal;
 import org.betterLostItems.salts_animal_farm.config.SaltsAnimalFarmConfig;
 import org.betterLostItems.salts_animal_farm.entity.FarmAnimalThreatCache;
+import org.betterLostItems.salts_animal_farm.entity.FarmAnimalFearHandler;
 import org.betterLostItems.salts_animal_farm.entity.FarmWorkScheduler;
 import org.betterLostItems.salts_animal_farm.entity.SaltsAnimalFarmConfigLists;
 
@@ -20,6 +21,8 @@ public class FarmAnimalFleeHostilesGoal extends Goal {
     private LivingEntity hostile;
     private Vec3 fleePos;
     private FarmWorkScheduler.Navigation movement;
+    private long nextSweatTick;
+    private long nextCallTick;
     private long nextScanTick;
 
     public FarmAnimalFleeHostilesGoal(Animal animal) {
@@ -59,7 +62,14 @@ public class FarmAnimalFleeHostilesGoal extends Goal {
 
     @Override
     public void start() {
+        nextCallTick = FarmAnimalFearHandler.firstCallTick(animal);
         movement = FarmWorkScheduler.requestEscape(animal, fleePos, Salts_animal_farm.CONFIG.hostileFleeSpeed());
+    }
+
+    @Override
+    public void tick() {
+        nextSweatTick = FarmWorkScheduler.tickFearSweat(animal, nextSweatTick);
+        nextCallTick = FarmAnimalFearHandler.tickScaredSound(animal, nextCallTick);
     }
 
     @Override

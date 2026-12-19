@@ -22,6 +22,7 @@ public final class AnimalFarmClientDebug {
     }
 
     public static void reset() {
+        FarmScaredSounds.clear();
         ENTITY_VISUALS.clear(); ENTITY_DEBUG_LINES.clear(); DEBUG_REVISIONS.clear(); BRIEF_LINES.clear();
     }
 

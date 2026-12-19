@@ -843,6 +843,33 @@ The rain path restriction turns off when:
 ## Fear And Hostiles
 
 Configured farm animals can react to scary mobs and player-caused danger.
+While an animal panics after a player hit or a witnessed kill, or flees a
+configured scary mob, two blue drops of sweat spray from its head every four
+ticks. New drops stop when the animal calms down or finishes fleeing, even if
+the hostile scare cooldown is still running.
+
+### Scared sounds
+
+**Player actions and panic** includes two settings that apply to all three
+fear triggers, including hostile flight. They work with every preset.
+
+| Setting | JSON key | Default | Effect |
+| --- | --- | --- | --- |
+| Scared Sounds | `enableScaredSounds` | `true` | Turn off extra calls while keeping sweat, panic and ordinary animal sounds. |
+| Scared Sound Limit | `maxSimultaneousScaredSounds` | `3` | Maximum calls playing at once for each listener. Accepts 1 to 16. |
+
+Witnesses stagger their first calls over the first 0.6 seconds. Animals that
+keep running try again every 1.5 to 3.5 seconds at normal game speed. Calls
+play at reduced volume and follow the animal. The server sends calls to
+players within 16 blocks and supplies the cap. A player can also mute these
+calls locally. When all slots are busy the client skips the new call. Even
+longer sounds from resource packs count until playback ends.
+
+Pigs use the mini pig squeal on 26.x and a higher-pitched pig grunt on older
+versions. Sheep bleat, cows and mooshrooms bellow, chickens squawk and
+rabbits squeak. The mod references vanilla events in `sounds.json`, with
+separate subtitles for fear. Other configured animals use their hurt sound
+when available. Silent animals stay quiet.
 
 ## Default Scary Mobs
 
@@ -1092,7 +1119,7 @@ Every 10 ticks the server queries the world's spatial index within 64 blocks
 of each supported player. It sends changed size tiers, sickness and removals in
 batches of up to 256 entries. Disconnect and world changes clear client entity
 IDs. Use matching builds on the client and server. Forge and NeoForge use
-protocol version `3`.
+protocol version `4`.
 
 ## Commands
 
@@ -1261,7 +1288,7 @@ settings. On a dedicated server, edit the server's own config file and run
 | Comfort timing | Task delays, time limits and walking speed |
 | Comfort search | Search distances, memory and rechecking space |
 | Scary mobs | Detection, cooldown and fleeing |
-| Player actions and panic | Hits, witnesses and panic movement |
+| Player actions and panic | Hits, witnesses, panic movement, scared sounds and simultaneous call limit |
 | Performance | Search limits, shelter capacity, sound and particle limits |
 | Diagnostics | Detailed server logging |
 
@@ -1401,7 +1428,9 @@ retired. Missing memory and scheduler settings use the defaults below.
   "franticRepathTicks": 20,
   "franticMoveSpeed": 1.35,
   "enable_detailed_debug_information": false,
-  "comfortFeedbackBudgetPerAreaTick": 64
+  "comfortFeedbackBudgetPerAreaTick": 64,
+  "enableScaredSounds": true,
+  "maxSimultaneousScaredSounds": 3
 }
 ```
 
@@ -1452,6 +1481,8 @@ Config values are sanitized on load and save.
 | `franticDurationTicks` | At least `20`. |
 | `franticRepathTicks` | At least `5`. |
 | `franticMoveSpeed` | At least `0.1`. |
+| `enableScaredSounds` | Defaults to `true` for existing configs. |
+| `maxSimultaneousScaredSounds` | Defaults to `3` and is clamped to `1..16`. |
 | `enable_detailed_debug_information` | Boolean as provided. |
 
 ## Detailed Debug Logging
@@ -1482,12 +1513,9 @@ The mod registers clientbound custom payloads for:
 - Toggling debug farm data rendering.
 - Sending per-animal debug lines.
 - Sending the configured species and per-animal size and sickness changes.
+- Requesting one scared call with the animal ID and simultaneous playback limit.
 
-Forge/NeoForge protocol version:
-
-```text
-3
-```
+Forge and NeoForge use protocol version `4`. Install matching versions on both sides.
 
 Payload ids:
 
@@ -1495,6 +1523,7 @@ Payload ids:
 - `salts_animal_farm:render_debug_farm_data`
 - `salts_animal_farm:farm_debug_data_v2`
 - `salts_animal_farm:farm_animal_state_v3`
+- `salts_animal_farm:scared_sound`
 
 ## Rendering Changes
 
@@ -1638,8 +1667,8 @@ their existing ordinary ranges. Custom safety ceilings are:
 | Maximum active comfort duration | 24,000 ticks |
 | Frantic duration | 12,000,000 ticks |
 
-`comfortFeedbackBudgetPerAreaTick` defaults to `64`: at most 64 comfort sound/particle
-bursts per 16x16 horizontal area per tick. Set it to `0` for unlimited feedback, or
+`comfortFeedbackBudgetPerAreaTick` defaults to `64`: at most 64 comfort and fear
+feedback bursts per 16x16 horizontal area per tick. Set it to `0` for unlimited feedback, or
 choose `1..1024`. Weight, task statistics, fear state, and loot are never skipped by
 this cosmetic limit. This setting is available in JSON and under **Performance → Feedback per Tick**.
 

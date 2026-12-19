@@ -25,6 +25,7 @@ import org.betterLostItems.salts_animal_farm.network.FarmAnimalStatePayload;
 import org.betterLostItems.salts_animal_farm.network.FarmDebugDataPayload;
 import org.betterLostItems.salts_animal_farm.network.OpenConfigScreenPayload;
 import org.betterLostItems.salts_animal_farm.network.RenderDebugFarmDataPayload;
+import org.betterLostItems.salts_animal_farm.network.ScaredSoundPayload;
 import org.betterLostItems.salts_animal_farm.platform.SaltsAnimalFarmPlatform;
 
 public final class SaltsAnimalFarmFabric implements ModInitializer {
@@ -41,6 +42,13 @@ public final class SaltsAnimalFarmFabric implements ModInitializer {
             }
             if (payload instanceof FarmDebugDataPayload farmDebugDataPayload) {
                 return send(player, FarmDebugDataPayload.ID, buffer(farmDebugDataPayload));
+            }
+            if (payload instanceof ScaredSoundPayload call) {
+                if (!ServerPlayNetworking.canSend(player, ScaredSoundPayload.ID)) return false;
+                FriendlyByteBuf buffer = PacketByteBufs.create();
+                ScaredSoundPayload.encode(call, buffer);
+                ServerPlayNetworking.send(player, ScaredSoundPayload.ID, buffer);
+                return true;
             }
             if (payload instanceof FarmAnimalStatePayload farmAnimalStatePayload) {
                 return send(player, FarmAnimalStatePayload.ID, buffer(farmAnimalStatePayload));

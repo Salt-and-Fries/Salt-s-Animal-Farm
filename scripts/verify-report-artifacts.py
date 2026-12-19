@@ -46,6 +46,17 @@ for game in sorted((ROOT / "versions").iterdir()):
             assert PACKAGE + "entity/FarmComfortMemory.class" in jar.namelist()
             assert PACKAGE + "entity/FarmAnimalComfortResultCache.class" not in jar.namelist()
             check_skins(jar, game.name)
+            assert PACKAGE + "client/FarmScaredSounds.class" in jar.namelist(), jar_path
+            assert PACKAGE + "network/ScaredSoundPayload.class" in jar.namelist(), jar_path
+            sounds = json.loads(jar.read("assets/salts_animal_farm/sounds.json"))
+            subtitles = json.loads(jar.read("assets/salts_animal_farm/lang/en_us.json"))
+            for species in ("pig", "cow", "chicken", "rabbit", "sheep"):
+                voice = sounds[f"scared.{species}"]
+                assert voice["subtitle"] in subtitles, (jar_path, species)
+                event = "sheep.ambient" if species == "sheep" else f"{species}.hurt"
+                if species == "pig" and game.name.startswith("26."):
+                    event = "pig_mini.hurt"
+                assert voice["sounds"] == [{"name": "minecraft:entity." + event, "type": "event"}], jar_path
             assert "client.ClientDisconnectMixin" in mixins["client"], jar_path
             hook = jar.read(PACKAGE + "mixin/client/ClientDisconnectMixin.class")
             if loader == "fabric" and game.name in ("1.20.1", "1.21.1", "1.21.11"):

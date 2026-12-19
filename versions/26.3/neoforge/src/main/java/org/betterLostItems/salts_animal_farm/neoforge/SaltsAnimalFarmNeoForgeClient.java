@@ -9,12 +9,14 @@ import net.neoforged.fml.ModContainer;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent;
 import org.betterLostItems.salts_animal_farm.client.AnimalFarmClientDebug;
+import org.betterLostItems.salts_animal_farm.client.FarmScaredSounds;
 import org.betterLostItems.salts_animal_farm.client.AnimalFarmClientScreens;
 import org.betterLostItems.salts_animal_farm.client.config.SaltsAnimalFarmConfigScreen;
 import org.betterLostItems.salts_animal_farm.network.FarmAnimalStatePayload;
 import org.betterLostItems.salts_animal_farm.network.FarmDebugDataPayload;
 import org.betterLostItems.salts_animal_farm.network.OpenConfigScreenPayload;
 import org.betterLostItems.salts_animal_farm.network.RenderDebugFarmDataPayload;
+import org.betterLostItems.salts_animal_farm.network.ScaredSoundPayload;
 
 public final class SaltsAnimalFarmNeoForgeClient {
     private SaltsAnimalFarmNeoForgeClient() {
@@ -36,6 +38,8 @@ public final class SaltsAnimalFarmNeoForgeClient {
                 context.enqueueWork(() -> AnimalFarmClientDebug.setEntityDebugData(payload.entries())));
         event.register(FarmAnimalStatePayload.TYPE, (payload, context) ->
                 context.enqueueWork(() -> AnimalFarmClientDebug.setEntitySickStates(payload)));
+        event.register(ScaredSoundPayload.TYPE, (payload, context) ->
+                context.enqueueWork(() -> FarmScaredSounds.play(payload)));
     }
 
     private static void registerFarmParticles(RegisterParticleProvidersEvent event) {

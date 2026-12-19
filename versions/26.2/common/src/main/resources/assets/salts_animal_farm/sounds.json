@@ -1,0 +1,22 @@
+{
+  "scared.pig": {
+    "subtitle": "subtitles.salts_animal_farm.scared.pig",
+    "sounds": [{"name": "minecraft:entity.pig_mini.hurt", "type": "event"}]
+  },
+  "scared.cow": {
+    "subtitle": "subtitles.salts_animal_farm.scared.cow",
+    "sounds": [{"name": "minecraft:entity.cow.hurt", "type": "event"}]
+  },
+  "scared.sheep": {
+    "subtitle": "subtitles.salts_animal_farm.scared.sheep",
+    "sounds": [{"name": "minecraft:entity.sheep.ambient", "type": "event"}]
+  },
+  "scared.chicken": {
+    "subtitle": "subtitles.salts_animal_farm.scared.chicken",
+    "sounds": [{"name": "minecraft:entity.chicken.hurt", "type": "event"}]
+  },
+  "scared.rabbit": {
+    "subtitle": "subtitles.salts_animal_farm.scared.rabbit",
+    "sounds": [{"name": "minecraft:entity.rabbit.hurt", "type": "event"}]
+  }
+}

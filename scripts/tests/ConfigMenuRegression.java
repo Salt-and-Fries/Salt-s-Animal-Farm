@@ -15,6 +15,13 @@ public final class ConfigMenuRegression {
         menu.maximumWeight = 11;
         menu.hostileScareRadius = 21;
         menu.loseWeightWhenHitByPlayer = false;
+        menu.enableScaredSounds = false;
+        if (!menu.trySetNumber("1", text -> menu.maxSimultaneousScaredSounds = Integer.parseInt(text))
+                || menu.toConfig().maxSimultaneousScaredSounds() != 1 || menu.toConfig().enableScaredSounds())
+            throw new AssertionError("Scared sound edits were lost");
+        for (String input : new String[]{"0", "17", "-1", "1.5", ""}) {
+            reject(menu, input, text -> menu.maxSimultaneousScaredSounds = Integer.parseInt(text));
+        }
         SaltsAnimalFarmConfig saved = menu.toConfig();
         for (Preset preset : Preset.values()) {
             menu.setPreset(preset);

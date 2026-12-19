@@ -50,6 +50,8 @@ final class MutableConfig {
     double franticMoveSpeed;
     boolean enableDetailedDebugInformation;
     int comfortFeedbackBudgetPerAreaTick;
+    boolean enableScaredSounds;
+    int maxSimultaneousScaredSounds;
 
     MutableConfig(SaltsAnimalFarmConfig config) {
         copyFrom(config);
@@ -120,6 +122,8 @@ final class MutableConfig {
         franticMoveSpeed = config.franticMoveSpeed();
         enableDetailedDebugInformation = config.enableDetailedDebugInformation();
         comfortFeedbackBudgetPerAreaTick = config.comfortFeedbackBudgetPerAreaTick();
+        enableScaredSounds = config.enableScaredSounds();
+        maxSimultaneousScaredSounds = config.maxSimultaneousScaredSounds();
     }
 
     SaltsAnimalFarmConfig toConfig() {
@@ -166,7 +170,9 @@ final class MutableConfig {
                 franticRepathTicks,
                 franticMoveSpeed,
                 enableDetailedDebugInformation,
-                comfortFeedbackBudgetPerAreaTick
+                comfortFeedbackBudgetPerAreaTick,
+                enableScaredSounds,
+                maxSimultaneousScaredSounds
         );
     }
 }

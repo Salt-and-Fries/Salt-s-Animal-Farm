@@ -349,6 +349,8 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         intRow(rows, "Panic Duration", "Ticks of panic after a hit or witnessed kill. Range 20 to 12,000,000.", () -> values.franticDurationTicks, value -> values.franticDurationTicks = value);
         intRow(rows, "Panic Route Interval", "Ticks between route changes during panic. Range 5 to 12,000.", () -> values.franticRepathTicks, value -> values.franticRepathTicks = value);
         doubleRow(rows, "Panic Speed", "Speed multiplier during panic. Range 0.1 to 16.", () -> values.franticMoveSpeed, value -> values.franticMoveSpeed = value);
+        bool(rows, "Scared Sounds", "Play calls while animals panic or flee. Turning this off keeps the sweat particles.", () -> values.enableScaredSounds, value -> values.enableScaredSounds = value);
+        intRow(rows, "Scared Sound Limit", "Maximum scared animals you can hear at once. Range 1 to 16. The server sets this limit.", () -> values.maxSimultaneousScaredSounds, value -> values.maxSimultaneousScaredSounds = value);
 
         section(rows, "Performance");
         intRow(rows, "Routes per Search", "Routes to try per search area. Work can span several ticks. Range 1 to 64.", () -> values.comfortMaxPathChecksPerSearch, value -> values.comfortMaxPathChecksPerSearch = value);

@@ -9,10 +9,12 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 import org.betterLostItems.salts_animal_farm.Salts_animal_farm;
 import org.betterLostItems.salts_animal_farm.client.AnimalFarmClientDebug;
+import org.betterLostItems.salts_animal_farm.client.FarmScaredSounds;
 import org.betterLostItems.salts_animal_farm.network.FarmAnimalStatePayload;
 import org.betterLostItems.salts_animal_farm.network.FarmDebugDataPayload;
 import org.betterLostItems.salts_animal_farm.network.OpenConfigScreenPayload;
 import org.betterLostItems.salts_animal_farm.network.RenderDebugFarmDataPayload;
+import org.betterLostItems.salts_animal_farm.network.ScaredSoundPayload;
 import org.betterLostItems.salts_animal_farm.network.SaltsAnimalFarmNetworking;
 
 public final class SaltsAnimalFarmForgeNetworking {
@@ -57,7 +59,7 @@ public final class SaltsAnimalFarmForgeNetworking {
                     context.get().setPacketHandled(true);
                 })
                 .add();
-        CHANNEL.messageBuilder(FarmAnimalStatePayload.class, packetId, NetworkDirection.PLAY_TO_CLIENT)
+        CHANNEL.messageBuilder(FarmAnimalStatePayload.class, packetId++, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(FarmAnimalStatePayload::encode)
                 .decoder(FarmAnimalStatePayload::decode)
                 .consumerMainThread((payload, context) -> {
@@ -66,6 +68,14 @@ public final class SaltsAnimalFarmForgeNetworking {
                 })
                 .add();
 
+        CHANNEL.messageBuilder(ScaredSoundPayload.class, packetId, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(ScaredSoundPayload::encode)
+                .decoder(ScaredSoundPayload::decode)
+                .consumerMainThread((payload, context) -> {
+                    FarmScaredSounds.play(payload);
+                    context.get().setPacketHandled(true);
+                })
+                .add();
         registered = true;
     }
 
@@ -73,7 +83,8 @@ public final class SaltsAnimalFarmForgeNetworking {
         if (payload instanceof OpenConfigScreenPayload
                 || payload instanceof RenderDebugFarmDataPayload
                 || payload instanceof FarmDebugDataPayload
-                || payload instanceof FarmAnimalStatePayload) {
+                || payload instanceof FarmAnimalStatePayload
+                || payload instanceof ScaredSoundPayload) {
             CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), payload);
             return true;
         }

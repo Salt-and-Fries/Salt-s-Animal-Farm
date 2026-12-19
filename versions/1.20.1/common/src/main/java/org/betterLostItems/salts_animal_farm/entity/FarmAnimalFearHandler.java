@@ -1,6 +1,7 @@
 package org.betterLostItems.salts_animal_farm.entity;
 
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -10,9 +11,12 @@ import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.phys.AABB;
 import org.betterLostItems.salts_animal_farm.Salts_animal_farm;
 import org.betterLostItems.salts_animal_farm.api.WeightedFarmAnimal;
+import org.betterLostItems.salts_animal_farm.network.ScaredSoundPayload;
+import org.betterLostItems.salts_animal_farm.platform.SaltsAnimalFarmPlatform;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ThreadLocalRandom;
 
 public final class FarmAnimalFearHandler {
     private FarmAnimalFearHandler() {
@@ -65,6 +69,29 @@ public final class FarmAnimalFearHandler {
         weightedAnimal.salts_animal_farm$addWeight(-weightLoss);
         weightedAnimal.salts_animal_farm$resetComfortStreak();
         weightedAnimal.salts_animal_farm$startFrantic(franticTicks);
+    }
+
+    /** Stagger witnesses without consuming randomness from movement or loot. */
+    public static long firstCallTick(Animal animal) {
+        return animal.level().getGameTime() + ThreadLocalRandom.current().nextInt(13);
+    }
+
+    public static long tickScaredSound(Animal animal, long nextTick) {
+        long now = animal.level().getGameTime();
+        if (now < nextTick) return nextTick;
+        var config = Salts_animal_farm.CONFIG;
+        if (config.enableScaredSounds() && !animal.isSilent() && animal.level() instanceof ServerLevel level) {
+            ScaredSoundPayload call = null;
+            for (ServerPlayer listener : level.players()) {
+                if (listener.distanceToSqr(animal) >= 16 * 16) continue;
+                if (call == null) {
+                    if (!FarmFeedbackLimiter.allow(animal)) break;
+                    call = new ScaredSoundPayload(animal.getId(), config.maxSimultaneousScaredSounds());
+                }
+                SaltsAnimalFarmPlatform.trySend(listener, call);
+            }
+        }
+        return now + ThreadLocalRandom.current().nextInt(30, 71);
     }
 
     public static boolean isPlayerCaused(DamageSource source) {

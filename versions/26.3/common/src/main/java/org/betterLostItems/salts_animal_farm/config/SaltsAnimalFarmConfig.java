@@ -61,8 +61,11 @@ public record SaltsAnimalFarmConfig(
         double franticMoveSpeed,
         @SerializedName("enable_detailed_debug_information")
         boolean enableDetailedDebugInformation,
-        Integer comfortFeedbackBudgetPerAreaTick
+        Integer comfortFeedbackBudgetPerAreaTick,
+        Boolean enableScaredSounds,
+        Integer maxSimultaneousScaredSounds
 ) {
+    public static final int MAX_SCARED_SOUNDS = 16;
     public static final SaltsAnimalFarmConfig DEFAULT = new SaltsAnimalFarmConfig(
             true,
             List.of(
@@ -133,7 +136,9 @@ public record SaltsAnimalFarmConfig(
             20,
             1.35,
             false,
-            64
+            64,
+            true,
+            3
     );
 
     // Migrate only the unchanged shipped list; custom lists remain user-controlled.
@@ -264,7 +269,10 @@ public record SaltsAnimalFarmConfig(
                 Math.min(12000, atLeast(franticRepathTicks, 5)),
                 atLeast(franticMoveSpeed, 0.1),
                 enableDetailedDebugInformation,
-                comfortFeedbackBudgetPerAreaTick == null ? 64 : Math.min(1024, Math.max(0, comfortFeedbackBudgetPerAreaTick))
+                comfortFeedbackBudgetPerAreaTick == null ? 64 : Math.min(1024, Math.max(0, comfortFeedbackBudgetPerAreaTick)),
+                enableScaredSounds == null ? DEFAULT.enableScaredSounds : enableScaredSounds,
+                maxSimultaneousScaredSounds == null ? DEFAULT.maxSimultaneousScaredSounds
+                        : Math.max(1, Math.min(MAX_SCARED_SOUNDS, maxSimultaneousScaredSounds))
         );
     }
 

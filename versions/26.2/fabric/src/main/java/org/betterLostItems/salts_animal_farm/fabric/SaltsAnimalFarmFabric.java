@@ -24,6 +24,7 @@ import org.betterLostItems.salts_animal_farm.network.FarmAnimalStatePayload;
 import org.betterLostItems.salts_animal_farm.network.FarmDebugDataPayload;
 import org.betterLostItems.salts_animal_farm.network.OpenConfigScreenPayload;
 import org.betterLostItems.salts_animal_farm.network.RenderDebugFarmDataPayload;
+import org.betterLostItems.salts_animal_farm.network.ScaredSoundPayload;
 import org.betterLostItems.salts_animal_farm.platform.SaltsAnimalFarmPlatform;
 
 public final class SaltsAnimalFarmFabric implements ModInitializer {
@@ -51,6 +52,7 @@ public final class SaltsAnimalFarmFabric implements ModInitializer {
         PayloadTypeRegistry.clientboundPlay().register(RenderDebugFarmDataPayload.TYPE, RenderDebugFarmDataPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(FarmDebugDataPayload.TYPE, FarmDebugDataPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(FarmAnimalStatePayload.TYPE, FarmAnimalStatePayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(ScaredSoundPayload.TYPE, ScaredSoundPayload.CODEC);
     }
 
     private static void registerEvents() {

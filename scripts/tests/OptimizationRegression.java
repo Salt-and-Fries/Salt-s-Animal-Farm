@@ -8,6 +8,7 @@ import org.betterLostItems.salts_animal_farm.entity.ai.AnimalComfortGoal.Comfort
 import org.betterLostItems.salts_animal_farm.client.FarmBox;
 import org.betterLostItems.salts_animal_farm.network.FarmAnimalStatePayload;
 import org.betterLostItems.salts_animal_farm.network.FarmDebugDataPayload;
+import org.betterLostItems.salts_animal_farm.network.ScaredSoundPayload;
 import org.betterLostItems.salts_animal_farm.client.AnimalFarmClientDebug;
 
 import java.lang.reflect.*;
@@ -103,6 +104,15 @@ public final class OptimizationRegression {
     }
 
     private static void configBoundsAndCache() throws Exception {
+        var gson = new com.google.gson.Gson();
+        var old = gson.toJsonTree(SaltsAnimalFarmConfig.DEFAULT).getAsJsonObject();
+        old.remove("enableScaredSounds");
+        old.remove("maxSimultaneousScaredSounds");
+        var migrated = gson.fromJson(old, SaltsAnimalFarmConfig.class).sanitized();
+        check(migrated.enableScaredSounds() && migrated.maxSimultaneousScaredSounds() == 3, "Scared sound migration");
+        check(!with(Map.of("enableScaredSounds", false)).enableScaredSounds(), "Scared sounds re-enabled");
+        check(with(Map.of("maxSimultaneousScaredSounds", -1)).maxSimultaneousScaredSounds() == 1, "Minimum calls");
+        check(with(Map.of("maxSimultaneousScaredSounds", 9000)).maxSimultaneousScaredSounds() == 16, "Maximum calls");
         SaltsAnimalFarmConfig custom = with(Map.of("preset", "custom", "minimumWeight", 0, "maximumWeight", 8));
         check(custom.effectiveValues(net.minecraft.world.Difficulty.NORMAL) == custom.effectiveValues(net.minecraft.world.Difficulty.HARD), "Custom effective values were reallocated");
         SaltsAnimalFarmConfig next = with(Map.of("preset", "custom", "minimumWeight", 3, "maximumWeight", 7));
@@ -184,6 +194,16 @@ public final class OptimizationRegression {
     }
 
     private static void packetRoundTrips() throws Exception {
+        for (int limit : new int[]{1, 3, 16}) {
+            var call = new ScaredSoundPayload(94732, limit);
+            check(call.equals(roundTrip(ScaredSoundPayload.class, call)), "Scared sound packet changed");
+        }
+        for (int limit : new int[]{0, 17, 255}) {
+            try {
+                new ScaredSoundPayload(1, limit);
+                throw new AssertionError("Invalid scared sound limit accepted");
+            } catch (IllegalArgumentException expected) { }
+        }
         AnimalFarmClientDebug.reset();
         for (int offset = 0; offset < 600; offset += 256) {
             List<FarmAnimalStatePayload.Entry> entries = new ArrayList<>();

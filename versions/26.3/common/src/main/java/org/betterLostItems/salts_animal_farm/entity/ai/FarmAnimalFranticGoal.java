@@ -6,6 +6,7 @@ import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.phys.Vec3;
 import org.betterLostItems.salts_animal_farm.Salts_animal_farm;
 import org.betterLostItems.salts_animal_farm.api.WeightedFarmAnimal;
+import org.betterLostItems.salts_animal_farm.entity.FarmAnimalFearHandler;
 import org.betterLostItems.salts_animal_farm.entity.FarmWorkScheduler;
 import org.betterLostItems.salts_animal_farm.entity.SaltsAnimalFarmConfigLists;
 
@@ -16,6 +17,8 @@ public class FarmAnimalFranticGoal extends Goal {
     private final WeightedFarmAnimal weightedAnimal;
     private long nextRepathTick;
     private FarmWorkScheduler.Navigation movement;
+    private long nextSweatTick;
+    private long nextCallTick;
 
     public FarmAnimalFranticGoal(Animal animal) {
         this.animal = animal;
@@ -35,11 +38,14 @@ public class FarmAnimalFranticGoal extends Goal {
 
     @Override
     public void start() {
+        nextCallTick = FarmAnimalFearHandler.firstCallTick(animal);
         moveSomewhere(animal.level().getGameTime());
     }
 
     @Override
     public void tick() {
+        nextSweatTick = FarmWorkScheduler.tickFearSweat(animal, nextSweatTick);
+        nextCallTick = FarmAnimalFearHandler.tickScaredSound(animal, nextCallTick);
         long now = animal.level().getGameTime();
         if (now >= nextRepathTick) {
             moveSomewhere(now);

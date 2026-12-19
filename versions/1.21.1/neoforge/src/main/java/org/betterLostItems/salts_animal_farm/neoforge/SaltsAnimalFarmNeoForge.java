@@ -26,6 +26,7 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 import org.betterLostItems.salts_animal_farm.Salts_animal_farm;
 import org.betterLostItems.salts_animal_farm.client.AnimalFarmClientDebug;
+import org.betterLostItems.salts_animal_farm.client.FarmScaredSounds;
 import org.betterLostItems.salts_animal_farm.debug.AnimalFarmDebugCommands;
 import org.betterLostItems.salts_animal_farm.debug.AnimalFarmDebugDataSender;
 import org.betterLostItems.salts_animal_farm.entity.FarmAnimalFearHandler;
@@ -35,6 +36,7 @@ import org.betterLostItems.salts_animal_farm.network.FarmAnimalStatePayload;
 import org.betterLostItems.salts_animal_farm.network.FarmDebugDataPayload;
 import org.betterLostItems.salts_animal_farm.network.OpenConfigScreenPayload;
 import org.betterLostItems.salts_animal_farm.network.RenderDebugFarmDataPayload;
+import org.betterLostItems.salts_animal_farm.network.ScaredSoundPayload;
 import org.betterLostItems.salts_animal_farm.network.SaltsAnimalFarmNetworking;
 import org.betterLostItems.salts_animal_farm.platform.SaltsAnimalFarmPlatform;
 
@@ -73,6 +75,8 @@ public final class SaltsAnimalFarmNeoForge {
                 context.enqueueWork(() -> AnimalFarmClientDebug.setEntityDebugData(payload.entries())));
         registrar.playToClient(FarmAnimalStatePayload.TYPE, FarmAnimalStatePayload.CODEC, (payload, context) ->
                 context.enqueueWork(() -> AnimalFarmClientDebug.setEntitySickStates(payload)));
+        registrar.playToClient(ScaredSoundPayload.TYPE, ScaredSoundPayload.CODEC, (payload, context) ->
+                context.enqueueWork(() -> FarmScaredSounds.play(payload)));
     }
 
     private static void registerEvents() {

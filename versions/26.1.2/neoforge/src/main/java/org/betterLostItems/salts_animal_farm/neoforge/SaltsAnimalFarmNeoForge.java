@@ -34,6 +34,7 @@ import org.betterLostItems.salts_animal_farm.network.FarmAnimalStatePayload;
 import org.betterLostItems.salts_animal_farm.network.FarmDebugDataPayload;
 import org.betterLostItems.salts_animal_farm.network.OpenConfigScreenPayload;
 import org.betterLostItems.salts_animal_farm.network.RenderDebugFarmDataPayload;
+import org.betterLostItems.salts_animal_farm.network.ScaredSoundPayload;
 import org.betterLostItems.salts_animal_farm.network.SaltsAnimalFarmNetworking;
 import org.betterLostItems.salts_animal_farm.platform.SaltsAnimalFarmPlatform;
 
@@ -64,6 +65,7 @@ public final class SaltsAnimalFarmNeoForge {
         registrar.playToClient(RenderDebugFarmDataPayload.TYPE, RenderDebugFarmDataPayload.CODEC);
         registrar.playToClient(FarmDebugDataPayload.TYPE, FarmDebugDataPayload.CODEC);
         registrar.playToClient(FarmAnimalStatePayload.TYPE, FarmAnimalStatePayload.CODEC);
+        registrar.playToClient(ScaredSoundPayload.TYPE, ScaredSoundPayload.CODEC);
     }
 
     private static void registerEvents() {
