@@ -17,7 +17,7 @@ public final class SaltsAnimalFarmNeoForgeClient {
         modBus.addListener(SaltsAnimalFarmNeoForgeClient::registerFarmParticles);
         ModLoadingContext.get().registerExtensionPoint(
                 ConfigScreenHandler.ConfigScreenFactory.class,
-                () -> new ConfigScreenHandler.ConfigScreenFactory((minecraft, parent) -> new SaltsAnimalFarmConfigScreen(parent))
+                () -> new ConfigScreenHandler.ConfigScreenFactory((minecraft, parent) -> SaltsAnimalFarmConfigScreen.create(parent))
         );
     }
 

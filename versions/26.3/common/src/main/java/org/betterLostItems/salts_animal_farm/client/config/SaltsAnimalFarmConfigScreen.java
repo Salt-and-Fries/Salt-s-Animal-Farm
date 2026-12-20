@@ -19,12 +19,14 @@ import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.narration.NarratableEntry;
+import net.minecraft.client.gui.screens.AlertScreen;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.Difficulty;
 import org.betterLostItems.salts_animal_farm.Salts_animal_farm;
@@ -48,7 +50,23 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     private NumberField pending;
     String status = "";
 
-    public SaltsAnimalFarmConfigScreen(Screen parent) {
+    public static Screen create(Screen parent) {
+        Minecraft minecraft = Minecraft.getInstance();
+        return canEdit(minecraft) ? new SaltsAnimalFarmConfigScreen(parent) : accessDenied(minecraft, parent);
+    }
+
+    private static boolean canEdit(Minecraft minecraft) {
+        if (minecraft.hasSingleplayerServer()) return true;
+        if (minecraft.level == null && minecraft.getConnection() == null) return true;
+        return minecraft.player != null && Commands.LEVEL_GAMEMASTERS.check(minecraft.player.permissions());
+    }
+
+    private static Screen accessDenied(Minecraft minecraft, Screen parent) {
+        return new AlertScreen(() -> minecraft.gui.setScreen(parent), Component.literal("Salt's Animal Farm"),
+                Component.literal("You need operator level 2 or higher to edit settings while connected to this server."));
+    }
+
+    private SaltsAnimalFarmConfigScreen(Screen parent) {
         super(Component.literal("Salt's Animal Farm"));
         this.parent = parent;
         this.values = new MutableConfig(Salts_animal_farm.CONFIG);
@@ -58,6 +76,18 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     protected void init() {
         if (status.isEmpty()) status = defaultStatus();
         rebuildMainScreen();
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        checkAccess();
+    }
+
+    boolean checkAccess() {
+        if (canEdit(minecraft)) return true;
+        minecraft.gui.setScreen(accessDenied(minecraft, parent));
+        return false;
     }
 
     private String defaultStatus() {
@@ -181,7 +211,8 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
                 values.enableRainBehavior,
                 value -> values.enableRainBehavior = value
         );
-        list.addBoolean("Right-Click Weight", "Right-click empty-handed to check weight. Sneak and right-click for care details even when this is off.", values.showWeightOnRightClick, value -> values.showWeightOnRightClick = value);
+        list.addBoolean("Right-Click Weight", "Right-click with an empty main hand to see weight above the hotbar. Also include weight in the care report when sneaking.", values.showWeightOnRightClick, value -> values.showWeightOnRightClick = value);
+        list.addBoolean("Shift-Right-Click Care", "Sneak and right-click with an empty main hand to see care details in chat. You can also use /animalfarm inspect.", values.showCareOnShiftRightClick, value -> values.showCareOnShiftRightClick = value);
         list.addBoolean(
                 "Bred Animals Only",
                 "Apply farm care only to animals born from breeding.",
@@ -307,6 +338,11 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     }
 
     private void apply(String message) {
+        // A player can lose operator access with a picker or an unfinished field open.
+        if (!canEdit(minecraft)) {
+            values.copyFrom(Salts_animal_farm.CONFIG);
+            return;
+        }
         Salts_animal_farm.updateConfig(values.toConfig());
         values.copyFrom(Salts_animal_farm.CONFIG);
         status = message;

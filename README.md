@@ -153,7 +153,7 @@ When `enableMod` is `false`:
 - Hostile fear checks do not affect animals.
 - Rain cover behavior does not affect animals.
 - Weighted loot replacement does not affect animals.
-- Empty-hand weight inspection does nothing.
+- Empty-hand weight and care shortcuts do nothing.
 - Appearance syncing clears the client cache.
 - Debug overlay data contains no configured animals.
 - Existing saved Salt's Animal Farm data is not updated while the mod is disabled.
@@ -333,12 +333,12 @@ outward on wider chickens. A sick animal has its normal body size.
 
 ### Checking Weight
 
-`showWeightOnRightClick` defaults to `false`. Enable **Right-Click Weight**
-to restore the numeric action bar. With the setting off, ordinary right-clicks
-pass through and sneaking with an empty hand shows care details without the
-number. The `/animalfarm inspect` command still shows the full report.
+Both empty-hand shortcuts are off by default. Enable them separately under **General**.
 
-The optional action bar uses these checks.
+- **Right-Click Weight** (`showWeightOnRightClick`) shows weight above the hotbar on a normal right-click.
+- **Shift-Right-Click Care** (`showCareOnShiftRightClick`) shows care details in chat when sneaking and right-clicking. The report includes weight only when **Right-Click Weight** is also on.
+
+Disabled shortcuts leave the interaction to Minecraft and other mods. Both shortcuts use these checks.
 
 - The mod must be enabled.
 - The target must be a configured farm animal.
@@ -347,7 +347,7 @@ The optional action bar uses these checks.
 - The player must not be in spectator mode.
 - The interaction must not be the active leash-holder interaction.
 
-When successful, the player receives an action bar message:
+The weight shortcut displays the following message, with a care hint when both shortcuts are enabled.
 
 ```text
 Weight: <value>
@@ -1129,12 +1129,13 @@ All commands are rooted at:
 /animalfarm
 ```
 
-Commands require a player source when they need to open a screen, toggle client
-debug rendering, force nearby animal tasks, or change the weight of the animal
-being looked at.
+Anyone can use `/animalfarm inspect` to check an animal's care. On a server,
+all other Animal Farm commands require operator level 2 or higher, including
+`config`, `reload`, `task`, `weight`, debug rendering and performance diagnostics.
+With cheats disabled in single-player, open the settings from the mod list.
 
-Task/weight commands, debug subscriptions, and performance diagnostics require
-operator level 2. The local config-screen command remains available to players.
+Opening a screen, inspecting an animal, toggling debug rendering and changing
+an animal's weight require a player source.
 Bulk task commands select at most the nearest `256` animals, with a one-second
 per-player cooldown. They also accept a server-console source position, including
 `execute positioned ... run animalfarm task ...`.
@@ -1152,12 +1153,13 @@ client, such as when the client does not have the mod installed.
 
 ### Inspect Animal Care
 
-Sneak and right-click a configured animal with an empty main hand, or look at one
-within 8 blocks and run `/animalfarm inspect`. Neither requires operator permission.
-The command always includes weight. Both reports show the current or last task, the recorded result and any failure
-reason, care requirements, and recent fear/rain exposure. It reads existing animal
-state without running another environment or pathfinding search. The last task is
-historical information, rather than a complete survey of the pen's current needs.
+Look at a configured animal within 8 blocks and run `/animalfarm inspect`.
+The command always includes weight and works with both shortcuts off.
+If **Shift-Right-Click Care** is enabled, you can also sneak and right-click
+with an empty main hand. Neither method requires operator permission.
+Both reports show the current or last task, the recorded result and any failure
+reason, care requirements, and recent fear or rain exposure. They read saved
+animal data without running another environment or pathfinding search.
 
 ### Reload Config From Disk
 
@@ -1230,21 +1232,21 @@ within `8` blocks.
 Add weight:
 
 ```mcfunction
-/animalfarm task weight add
-/animalfarm task weight add <amount>
+/animalfarm weight add
+/animalfarm weight add <amount>
 ```
 
 Set weight:
 
 ```mcfunction
-/animalfarm task weight set <value>
+/animalfarm weight set <value>
 ```
 
 Subtract weight:
 
 ```mcfunction
-/animalfarm task weight subtract
-/animalfarm task weight subtract <amount>
+/animalfarm weight subtract
+/animalfarm weight subtract <amount>
 ```
 
 Notes:
@@ -1259,7 +1261,10 @@ Notes:
 ## In-Game Config Screen
 
 Open the menu with `/animalfarm config`, through the Forge or NeoForge mod
-list, or through Mod Menu on Fabric.
+list, or through Mod Menu on Fabric. While connected to another player's world
+or a dedicated server, all three routes require operator level 2 or higher.
+Losing operator access blocks pending edits. The title screen and the host's
+own world still allow local edits.
 
 **Changes are local.** In single-player the integrated server uses these
 settings. On a dedicated server, edit the server's own config file and run
@@ -1282,7 +1287,7 @@ settings. On a dedicated server, edit the server's own config file and run
 
 | Section | What you can change |
 | --- | --- |
-| General | Mod switch, difficulty, rain shelter, right-click weight and breeding requirements |
+| General | Mod switch, difficulty, rain shelter, weight and care shortcuts, and breeding requirements |
 | Animals and blocks | Farm animals, scary mobs and soft blocks |
 | Weight and health | Weight limits, streaks and sickness |
 | Comfort timing | Task delays, time limits and walking speed |
@@ -1401,6 +1406,7 @@ retired. Missing memory and scheduler settings use the defaults below.
   "allowNonBredAnimalsToBecomeSick": false,
   "onlyBredAnimalsUseWeightAndComfort": false,
   "showWeightOnRightClick": false,
+  "showCareOnShiftRightClick": false,
   "enableRainBehavior": true,
   "comfortTaskAverageDelayTicks": 4000,
   "comfortTaskDelayJitterTicks": 2000,
@@ -1454,6 +1460,7 @@ Config values are sanitized on load and save.
 | `sickMovementSpeedMultiplier` | At least `0.05`; `null` falls back to default. |
 | `allowNonBredAnimalsToBecomeSick` | `null` falls back to default. |
 | `showWeightOnRightClick` | Defaults to `false`. |
+| `showCareOnShiftRightClick` | Defaults to `false`, including in existing configs without this setting. |
 | `onlyBredAnimalsUseWeightAndComfort` | `null` falls back to default. |
 | `enableRainBehavior` | `null` falls back to default. |
 | `comfortTaskAverageDelayTicks` | At least `200`. |
@@ -1502,8 +1509,8 @@ candidate checks.
 Diagnostics are built lazily after a shared limit of 64 messages per server tick
 and skip unloaded chunk neighborhoods. Search work also has shared per-tick
 budgets. Goals are installed only for configured animals during server AI, after
-saved state has loaded. For normal care inspection, use sneak + empty-hand
-right-click or `/animalfarm inspect` instead of enabling detailed logs.
+saved state has loaded. For normal care inspection, use `/animalfarm inspect`
+or enable **Shift-Right-Click Care**.
 
 ## Networking Payloads
 
@@ -1575,7 +1582,7 @@ Loader event behavior:
 - Clears state when players disconnect.
 - Handles player damage fear.
 - Handles player-caused death witnesses.
-- Handles empty-hand weight inspection.
+- Handles the optional empty-hand weight and care shortcuts.
 
 ## Practical Farm Design Notes
 

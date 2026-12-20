@@ -106,9 +106,15 @@ public final class OptimizationRegression {
     private static void configBoundsAndCache() throws Exception {
         var gson = new com.google.gson.Gson();
         var old = gson.toJsonTree(SaltsAnimalFarmConfig.DEFAULT).getAsJsonObject();
+        check(!SaltsAnimalFarmConfig.DEFAULT.showCareOnShiftRightClick(), "Shift-right-click care should be opt-in");
+        old.remove("showCareOnShiftRightClick");
+        old.addProperty("showWeightOnRightClick", true);
         old.remove("enableScaredSounds");
         old.remove("maxSimultaneousScaredSounds");
         var migrated = gson.fromJson(old, SaltsAnimalFarmConfig.class).sanitized();
+        check(!migrated.showCareOnShiftRightClick() && migrated.showWeightOnRightClick(),
+                "Existing weight settings must not enable care inspection");
+        check(with(Map.of("showCareOnShiftRightClick", true)).showCareOnShiftRightClick(), "Care opt-in lost");
         check(migrated.enableScaredSounds() && migrated.maxSimultaneousScaredSounds() == 3, "Scared sound migration");
         check(!with(Map.of("enableScaredSounds", false)).enableScaredSounds(), "Scared sounds re-enabled");
         check(with(Map.of("maxSimultaneousScaredSounds", -1)).maxSimultaneousScaredSounds() == 1, "Minimum calls");

@@ -7,6 +7,6 @@ import org.betterLostItems.salts_animal_farm.client.config.SaltsAnimalFarmConfig
 public final class SaltsAnimalFarmModMenu implements ModMenuApi {
     @Override
     public ConfigScreenFactory<?> getModConfigScreenFactory() {
-        return SaltsAnimalFarmConfigScreen::new;
+        return SaltsAnimalFarmConfigScreen::create;
     }
 }

@@ -17,7 +17,7 @@ public final class SaltsAnimalFarmNeoForgeClient {
     public static void init(IEventBus modBus, ModContainer modContainer) {
         modBus.addListener(SaltsAnimalFarmNeoForgeClient::registerFarmParticles);
         modContainer.registerExtensionPoint(IConfigScreenFactory.class,
-                (container, parent) -> new SaltsAnimalFarmConfigScreen(parent));
+                (container, parent) -> SaltsAnimalFarmConfigScreen.create(parent));
     }
 
     public static void openConfigScreen() {

@@ -4,6 +4,7 @@ import org.betterLostItems.salts_animal_farm.config.ConfigPersistence;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.Util;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -11,6 +12,7 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.gui.screens.AlertScreen;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -78,7 +80,23 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     private SettingRow tooltipRow;
     private long hoverStart;
 
-    public SaltsAnimalFarmConfigScreen(Screen parent) {
+    public static Screen create(Screen parent) {
+        Minecraft minecraft = Minecraft.getInstance();
+        return canEdit(minecraft) ? new SaltsAnimalFarmConfigScreen(parent) : accessDenied(minecraft, parent);
+    }
+
+    private static boolean canEdit(Minecraft minecraft) {
+        if (minecraft.hasSingleplayerServer()) return true;
+        if (minecraft.level == null && minecraft.getConnection() == null) return true;
+        return minecraft.player != null && minecraft.player.hasPermissions(2);
+    }
+
+    private static Screen accessDenied(Minecraft minecraft, Screen parent) {
+        return new AlertScreen(() -> minecraft.setScreen(parent), Component.literal("Salt's Animal Farm"),
+                Component.literal("You need operator level 2 or higher to edit settings while connected to this server."));
+    }
+
+    private SaltsAnimalFarmConfigScreen(Screen parent) {
         super(Component.literal("Salt's Animal Farm"));
         this.parent = parent;
         this.values = new MutableConfig(Salts_animal_farm.CONFIG);
@@ -88,6 +106,18 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     protected void init() {
         if (status == null) status = defaultStatus();
         rebuildMainScreen();
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        checkAccess();
+    }
+
+    private boolean checkAccess() {
+        if (canEdit(minecraft)) return true;
+        minecraft.setScreen(accessDenied(minecraft, parent));
+        return false;
     }
 
     private String defaultStatus() {
@@ -303,7 +333,8 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
         bool(rows, "Enable Mod", "Toggle farm care and weight effects.", () -> values.enableMod, value -> values.enableMod = value);
         rows.add(new PresetRow("Difficulty Preset", presetHelp(selectedPreset), selectedPreset));
         bool(rows, "Rain Shelter", "Animals seek cover in rain. Two minutes in direct rain cost one weight point. Snow and dry biomes are exempt.", () -> values.enableRainBehavior, value -> values.enableRainBehavior = value);
-        bool(rows, "Right-Click Weight", "Right-click empty-handed to check weight. Sneak and right-click for care details even when this is off.", () -> values.showWeightOnRightClick, value -> values.showWeightOnRightClick = value);
+        bool(rows, "Right-Click Weight", "Right-click with an empty main hand to see weight above the hotbar. Also include weight in the care report when sneaking.", () -> values.showWeightOnRightClick, value -> values.showWeightOnRightClick = value);
+        bool(rows, "Shift-Right-Click Care", "Sneak and right-click with an empty main hand to see care details in chat. You can also use /animalfarm inspect.", () -> values.showCareOnShiftRightClick, value -> values.showCareOnShiftRightClick = value);
         bool(rows, "Bred Animals Only", "Apply farm care only to animals born from breeding.", () -> values.onlyBredAnimalsUseWeightAndComfort, value -> values.onlyBredAnimalsUseWeightAndComfort = value);
 
         section(rows, "Animals and blocks");
@@ -433,6 +464,11 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
     }
 
     private void apply(String message, boolean rebuild) {
+        // A player can lose operator access with a picker or an unfinished field open.
+        if (!canEdit(minecraft)) {
+            values.copyFrom(Salts_animal_farm.CONFIG);
+            return;
+        }
         Salts_animal_farm.updateConfig(values.toConfig());
         values.copyFrom(Salts_animal_farm.CONFIG);
         status = message;
@@ -1101,6 +1137,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
 
         @Override
         public void tick() {
+            if (!owner.checkAccess()) return;
             super.tick();
             searchBox.tick();
             // UiMemo discards this token together with the catalogs after a language or tag reload.
@@ -1349,7 +1386,7 @@ public class SaltsAnimalFarmConfigScreen extends Screen {
 
             @Override
             public void tick() {
-                input.tick();
+                if (owner.checkAccess()) input.tick();
             }
 
             private void submit() {

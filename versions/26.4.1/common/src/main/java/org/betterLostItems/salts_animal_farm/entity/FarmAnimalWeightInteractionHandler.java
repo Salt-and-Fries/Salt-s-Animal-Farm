@@ -17,8 +17,10 @@ public final class FarmAnimalWeightInteractionHandler {
     }
 
     public static InteractionResult interact(Player player, Level level, InteractionHand hand, Entity entity) {
-        if (!Salts_animal_farm.CONFIG.modEnabled()
-                || (!player.isShiftKeyDown() && !Salts_animal_farm.CONFIG.showWeightOnRightClick())
+        var config = Salts_animal_farm.CONFIG;
+        boolean sneaking = player.isShiftKeyDown();
+        boolean enabled = sneaking ? config.showCareOnShiftRightClick() : config.showWeightOnRightClick();
+        if (!config.modEnabled() || !enabled
                 || hand != InteractionHand.MAIN_HAND
                 || !player.getItemInHand(hand).isEmpty()
                 || player.isSpectator()
@@ -33,14 +35,18 @@ public final class FarmAnimalWeightInteractionHandler {
         }
 
         if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer) {
-            if (player.isShiftKeyDown()) FarmAnimalInspection.show(serverPlayer, animal, Salts_animal_farm.CONFIG.showWeightOnRightClick());
-            else showWeightActionBar(serverPlayer, weightedAnimal.salts_animal_farm$getWeight());
+            if (sneaking) {
+                FarmAnimalInspection.show(serverPlayer, animal, config.showWeightOnRightClick());
+            } else {
+                showWeightActionBar(serverPlayer, weightedAnimal.salts_animal_farm$getWeight(), config.showCareOnShiftRightClick());
+            }
         }
 
         return InteractionResult.SUCCESS;
     }
 
-    private static void showWeightActionBar(ServerPlayer player, int weight) {
-        player.sendOverlayMessage(Component.literal("Weight: " + weight + " | Sneak + right-click for care details"));
+    private static void showWeightActionBar(ServerPlayer player, int weight, boolean showCareHint) {
+        String hint = showCareHint ? " | Sneak + right-click for care details" : "";
+        player.sendOverlayMessage(Component.literal("Weight: " + weight + hint));
     }
 }

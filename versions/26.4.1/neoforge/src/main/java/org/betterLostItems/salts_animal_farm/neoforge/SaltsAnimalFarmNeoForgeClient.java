@@ -34,7 +34,7 @@ public final class SaltsAnimalFarmNeoForgeClient {
         providers.register(modBus);
         modBus.addListener(SaltsAnimalFarmNeoForgeClient::registerPayloadHandlers);
         modContainer.registerExtensionPoint(IConfigScreenFactory.class,
-                (container, parent) -> new SaltsAnimalFarmConfigScreen(parent));
+                (container, parent) -> SaltsAnimalFarmConfigScreen.create(parent));
     }
 
     private static void registerPayloadHandlers(RegisterClientPayloadHandlersEvent event) {

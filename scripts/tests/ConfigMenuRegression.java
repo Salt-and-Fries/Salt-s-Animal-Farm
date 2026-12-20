@@ -10,6 +10,15 @@ public final class ConfigMenuRegression {
 
     public static void run() {
         MutableConfig menu = new MutableConfig(SaltsAnimalFarmConfig.DEFAULT);
+        for (boolean care : new boolean[]{false, true}) {
+            for (boolean weight : new boolean[]{false, true}) {
+                menu.showCareOnShiftRightClick = care;
+                menu.showWeightOnRightClick = weight;
+                var edited = new MutableConfig(menu.toConfig().sanitized());
+                if (edited.showCareOnShiftRightClick != care || edited.showWeightOnRightClick != weight)
+                    throw new AssertionError("Right-click settings are not independent");
+            }
+        }
         menu.setPreset(Preset.CUSTOM);
         menu.minimumWeight = 3;
         menu.maximumWeight = 11;

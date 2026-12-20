@@ -16,7 +16,8 @@ gradle.projectsEvaluated {
         }
         target.tasks.register('reportRegression', JavaExec) {
             dependsOn(compile)
-            classpath = main.compileClasspath + main.output + target.files(output) + libraries
+            // Bootstrapping the command registry also loads the game's language resources.
+            classpath = main.compileClasspath + main.output + target.files(output) + libraries + main.runtimeClasspath
             mainClass.set('ReportRegression')
             workingDir(rootProject.layout.buildDirectory.dir('report-tests').get())
             doFirst { workingDir.mkdirs() }

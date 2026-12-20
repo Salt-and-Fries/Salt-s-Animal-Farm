@@ -23,6 +23,7 @@ final class MutableConfig {
     boolean onlyBredAnimalsUseWeightAndComfort;
     boolean enableRainBehavior;
     boolean showWeightOnRightClick;
+    boolean showCareOnShiftRightClick;
     int comfortTaskAverageDelayTicks;
     int comfortTaskDelayJitterTicks;
     int comfortSearchRadius;
@@ -95,6 +96,7 @@ final class MutableConfig {
         onlyBredAnimalsUseWeightAndComfort = config.bredAnimalsOnlyUseWeightAndComfort();
         enableRainBehavior = config.rainBehaviorEnabled();
         showWeightOnRightClick = config.showWeightOnRightClick();
+        showCareOnShiftRightClick = config.showCareOnShiftRightClick();
         comfortTaskAverageDelayTicks = config.comfortTaskAverageDelayTicks();
         comfortTaskDelayJitterTicks = config.comfortTaskDelayJitterTicks();
         comfortSearchRadius = config.comfortSearchRadius();
@@ -144,6 +146,7 @@ final class MutableConfig {
                 onlyBredAnimalsUseWeightAndComfort,
                 enableRainBehavior,
                 showWeightOnRightClick,
+                showCareOnShiftRightClick,
                 comfortTaskAverageDelayTicks,
                 comfortTaskDelayJitterTicks,
                 comfortSearchRadius,

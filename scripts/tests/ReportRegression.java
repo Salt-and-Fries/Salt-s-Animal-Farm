@@ -1,9 +1,18 @@
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
+import com.mojang.brigadier.CommandDispatcher;
+import net.minecraft.SharedConstants;
+import net.minecraft.commands.CommandSource;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.phys.Vec2;
+import net.minecraft.world.phys.Vec3;
 import org.betterLostItems.salts_animal_farm.Salts_animal_farm;
 import org.betterLostItems.salts_animal_farm.client.config.ConfigMenuRegression;
 import org.betterLostItems.salts_animal_farm.config.ConfigPersistence;
 import org.betterLostItems.salts_animal_farm.config.SaltsAnimalFarmConfig;
+import org.betterLostItems.salts_animal_farm.debug.AnimalFarmDebugCommands;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AnnotationNode;
@@ -24,9 +33,50 @@ public final class ReportRegression {
 
     public static void main(String[] args) throws Exception {
         clientInjectionOwners();
+        commandAccess();
         ConfigMenuRegression.run();
         configMigrationAndReload();
         System.out.println("SAF_REPORT_REGRESSION_PASS assertions=" + assertions);
+    }
+
+    private static void commandAccess() throws Exception {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        var dispatcher = new CommandDispatcher<CommandSourceStack>();
+        AnimalFarmDebugCommands.register(dispatcher);
+        var root = dispatcher.getRoot().getChild("animalfarm");
+        for (int level = 0; level <= 4; level++) {
+            var source = commandSource(level);
+            check(root.getChild("inspect").canUse(source), "Inspection unavailable at level " + level);
+            for (var command : root.getChildren()) {
+                if (!command.getName().equals("inspect")) {
+                    check(command.canUse(source) == (level >= 2), command.getName() + " access at level " + level);
+                }
+            }
+            for (String input : List.of("config", "reload", "weight add", "weight set 3", "weight subtract", "task")) {
+                var result = dispatcher.parse("animalfarm " + input, source);
+                check((result.getContext().getCommand() != null) == (level >= 2), input + " parsed at level " + level);
+            }
+        }
+    }
+
+    // The supported versions use either a numeric permission level or a PermissionSet.
+    private static CommandSourceStack commandSource(int level) throws Exception {
+        for (var constructor : CommandSourceStack.class.getConstructors()) {
+            var types = constructor.getParameterTypes();
+            if (types.length < 7 || (types[5] != Component.class && types[5] != String.class)) continue;
+            var args = new Object[types.length];
+            args[0] = CommandSource.NULL;
+            args[1] = Vec3.ZERO;
+            args[2] = Vec2.ZERO;
+            args[4] = types[4] == int.class ? level
+                    : Class.forName("net.minecraft.server.permissions.LevelBasedPermissionSet")
+                            .getField(List.of("ALL", "MODERATOR", "GAMEMASTER", "ADMIN", "OWNER").get(level)).get(null);
+            if (types[5] == String.class) args[5] = "Tester";
+            args[types[5] == String.class ? 6 : 5] = Component.literal("Tester");
+            return (CommandSourceStack) constructor.newInstance(args);
+        }
+        throw new AssertionError("No supported command source constructor");
     }
 
     private static ClassNode bytecode(String name) throws Exception {

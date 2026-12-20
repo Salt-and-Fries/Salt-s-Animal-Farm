@@ -9,6 +9,6 @@ public final class AnimalFarmClientScreens {
 
     public static void openConfigScreen() {
         Minecraft minecraft = Minecraft.getInstance();
-        minecraft.setScreen(new SaltsAnimalFarmConfigScreen(minecraft.screen));
+        minecraft.setScreen(SaltsAnimalFarmConfigScreen.create(minecraft.screen));
     }
 }

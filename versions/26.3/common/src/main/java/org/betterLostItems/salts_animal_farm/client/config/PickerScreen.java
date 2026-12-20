@@ -75,6 +75,11 @@ abstract class PickerScreen extends Screen {
     }
 
     @Override
+    public void tick() {
+        owner.checkAccess();
+    }
+
+    @Override
     protected final void init() {
         String search = searchBox == null ? "" : searchBox.getValue();
         double scroll = list == null ? 0 : list.scrollAmount();
@@ -246,6 +251,11 @@ abstract class PickerScreen extends Screen {
 
         AddCustomScreen() {
             super(Component.literal(blocks ? "Add a Block or Tag" : "Add a Mob or Tag"));
+        }
+
+        @Override
+        public void tick() {
+            owner.checkAccess();
         }
 
         @Override

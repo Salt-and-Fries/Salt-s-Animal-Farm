@@ -29,6 +29,7 @@ import org.betterLostItems.salts_animal_farm.network.RenderDebugFarmDataPayload;
 import org.betterLostItems.salts_animal_farm.platform.SaltsAnimalFarmPlatform;
 
 import java.util.List;
+import java.util.function.Predicate;
 
 public final class AnimalFarmDebugCommands {
     private static final double NEARBY_RADIUS = 32.0D;
@@ -40,8 +41,9 @@ public final class AnimalFarmDebugCommands {
     }
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
+        Predicate<CommandSourceStack> operator = Commands.hasPermission(Commands.LEVEL_GAMEMASTERS);
         dispatcher.register(Commands.literal("animalfarm")
-                .then(Commands.literal("performance").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
+                .then(Commands.literal("performance").requires(operator)
                         .executes(context -> {
                             context.getSource().sendSuccess(() -> Component.literal(FarmWorkScheduler.statistics(context.getSource().getServer())), false);
                             return 1;
@@ -56,7 +58,7 @@ public final class AnimalFarmDebugCommands {
                     org.betterLostItems.salts_animal_farm.entity.FarmAnimalInspection.show(player, animal);
                     return 1;
                 }))
-                .then(Commands.literal("reload").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
+                .then(Commands.literal("reload").requires(operator)
                         .executes(context -> {
                             try {
                                 org.betterLostItems.salts_animal_farm.Salts_animal_farm.CONFIG =
@@ -70,23 +72,23 @@ public final class AnimalFarmDebugCommands {
                                 return 0;
                             }
                         }))
-                .then(Commands.literal("config")
+                .then(Commands.literal("config").requires(operator)
                         .executes(AnimalFarmDebugCommands::openConfigScreen))
                 .then(Commands.literal("render_debug_farm_data")
-                        .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
+                        .requires(operator)
                         .then(Commands.argument("visible", BoolArgumentType.bool())
                                 .executes(context -> setRenderDebugFarmData(context, BoolArgumentType.getBool(context, "visible")))))
                 .then(Commands.literal("task")
-                        .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
+                        .requires(operator)
                         .executes(context -> forceTask(context, "", -1))
                         .then(Commands.argument("task_name", StringArgumentType.string())
                                 .suggests((context, builder) -> SharedSuggestionProvider.suggest(AnimalComfortGoal.ComfortTask.taskNames(), builder))
                                 .executes(context -> forceTask(context, StringArgumentType.getString(context, "task_name"), -1))
                                 .then(Commands.argument("amount", IntegerArgumentType.integer(1))
                                         .executes(context -> forceTask(context, StringArgumentType.getString(context, "task_name"), IntegerArgumentType.getInteger(context, "amount"))))))
-                        .then(Commands.literal("weight")
-                                .then(Commands.literal("add")
-                                        .executes(context -> changeLookedAtWeight(context, WeightMode.ADD, 1))
+                .then(Commands.literal("weight").requires(operator)
+                        .then(Commands.literal("add")
+                                .executes(context -> changeLookedAtWeight(context, WeightMode.ADD, 1))
                                 .then(Commands.argument("amount", IntegerArgumentType.integer(1))
                                         .executes(context -> changeLookedAtWeight(context, WeightMode.ADD, IntegerArgumentType.getInteger(context, "amount")))))
                         .then(Commands.literal("set")
