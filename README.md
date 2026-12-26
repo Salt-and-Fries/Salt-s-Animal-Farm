@@ -1,5 +1,7 @@
 # Salt's Animal Farm
 
+See how comfort, shelter and weight affect your animals in the [Salt's Animal Farm Wiki](https://saltandfries.com/wiki/minecraft-mods/salts-animal-farm/).
+
 Current mod version: **0.3.1**.
 
 Idea created by Reddit user [u/Axoladdy](https://www.reddit.com/user/Axoladdy/).
